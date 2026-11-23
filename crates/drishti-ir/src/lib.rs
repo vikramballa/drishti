@@ -13,6 +13,7 @@
 pub mod a64;
 mod interp;
 mod regs;
+pub mod x64;
 pub use interp::{State, Step, StepError};
 pub use regs::{Arch, RegId, RegInfo};
 

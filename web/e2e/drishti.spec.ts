@@ -77,6 +77,20 @@ async function rename(page: Page, to: string) {
   await expect(page.locator('.code-head h2')).toHaveText(to);
 }
 
+/** Code → IR: Drishti's own IR with the recovered frame and signature, and
+ * the selection carried back to the instruction listing. */
+async function irView(page: Page) {
+  const tabs = page.getByRole('tablist', { name: 'Code view' });
+  await tabs.getByRole('tab', { name: 'IR' }).click();
+  await expect(page.locator('.ir-head')).toContainText('operations from');
+  await expect(page.locator('.ir-frame')).toContainText('argument');
+  const grp = page.locator('.ir-grp').nth(1);
+  const addr = await grp.getAttribute('data-addr');
+  await grp.click();
+  await tabs.getByRole('tab', { name: 'Instructions' }).click();
+  await expect(page.locator(`.insn.sel[data-addr="${addr}"]`)).toBeVisible();
+}
+
 /** Advanced search: an instruction pattern, then jump to a hit. */
 async function searchCode(page: Page) {
   await page.keyboard.press('/');
@@ -125,6 +139,7 @@ test('desktop: summary, safety checks, expert mode, read a function, graph, rena
   await nlBox.press('Enter');
   await expect(page.locator('.fn-nl-info')).toBeVisible();
   await openFunction(page, 'main');
+  await irView(page);
   await graphAndBack(page);
   await rename(page, 'main_desktop');
   // The rename shows in the function list too (✎ marks user names).
@@ -133,6 +148,65 @@ test('desktop: summary, safety checks, expert mode, read a function, graph, rena
   // Back to Simple: the code view goes away and the summary returns.
   await page.getByRole('group', { name: 'Detail level' }).getByRole('button', { name: 'Simple' }).click();
   await expect(page).toHaveURL(/\/overview/);
+  expect(errors).toEqual([]);
+});
+
+/** Data & sensors and Rules & thresholds: the two new plain-language pages. */
+async function dataAndRules(page: Page) {
+  const nav = page.locator('nav.sidenav');
+  await nav.getByRole('link', { name: 'Data & sensors' }).click();
+  await expect(page.getByRole('heading', { name: 'Data & sensors' })).toBeVisible();
+  await expect(page.locator('.att-tools .chip').first()).toBeVisible();
+  // The sample reaches no private APIs, so the list may be empty; when it is
+  // not, a card expands to show the evidence behind the source.
+  const cards = page.locator('.data-src');
+  if ((await cards.count()) > 0) {
+    await cards.first().locator('summary').click();
+    await expect(cards.first().locator('.data-body')).toBeVisible();
+  }
+  await expectNoHorizontalScroll(page);
+  await nav.getByRole('link', { name: 'Rules & thresholds' }).click();
+  await expect(page.getByRole('heading', { name: 'Rules & thresholds' })).toBeVisible();
+  // The walk runs on demand; it either finds rules or explains why it cannot.
+  await expect(page.locator('.rule, .bad').first()).toBeVisible({ timeout: 30_000 });
+  await expectNoHorizontalScroll(page);
+}
+
+test('desktop: data & sensors and rules pages', async ({ page }) => {
+  const errors = watchErrors(page);
+  await fresh(page);
+  await upload(page);
+  await dataAndRules(page);
+  expect(errors).toEqual([]);
+});
+
+/** Engines compared: the disagreement list and the synced pseudocode panes. */
+async function compareEngines(page: Page) {
+  // The comparison lives in the Expert-only technical views.
+  await page.getByRole('group', { name: 'Detail level' }).getByRole('button', { name: 'Expert' }).click();
+  const nav = page.locator('nav.sidenav');
+  await nav.getByRole('link', { name: 'Engines compared' }).click();
+  await expect(page.getByRole('heading', { name: 'Engines compared' })).toBeVisible();
+  // The engine chips render as soon as the first comparison answers, even
+  // while another engine is still analysing.
+  await expect(page.locator('.cmp-chip').first()).toBeVisible({ timeout: 120_000 });
+  await expectNoHorizontalScroll(page);
+  const rows = page.locator('.cmp-row');
+  if ((await rows.count()) > 0) {
+    await rows.first().click();
+    await expect(page.locator('.cmp-sheet')).toBeVisible();
+    expect(await page.locator('.cmp-pane').count()).toBeGreaterThan(0);
+    await expectNoHorizontalScroll(page);
+  }
+}
+
+test('desktop: engines compared', async ({ page }) => {
+  // Ghidra's first import of a file takes seconds; angr's CFG adds more.
+  test.setTimeout(180_000);
+  const errors = watchErrors(page);
+  await fresh(page);
+  await upload(page);
+  await compareEngines(page);
   expect(errors).toEqual([]);
 });
 

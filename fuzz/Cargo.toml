@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 drishti-loader = { path = "../crates/drishti-loader" }
 drishti-disasm = { path = "../crates/drishti-disasm" }
+drishti-bundle = { path = "../crates/drishti-bundle" }
 
 [workspace]
 
@@ -36,5 +37,11 @@ doc = false
 [[bin]]
 name = "pdf"
 path = "fuzz_targets/pdf.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "axml"
+path = "fuzz_targets/axml.rs"
 test = false
 doc = false

@@ -72,6 +72,14 @@ pub struct Image {
     pub stubs: HashMap<u64, u32>,
     pub is_stripped: bool,
     pub compiler_hints: Vec<String>,
+    /// App Store (FairPlay) encryption: the code bytes are ciphertext on disk
+    /// and only decrypt on-device, so disassembly/decompilation of them is
+    /// meaningless. Set when a Mach-O `LC_ENCRYPTION_INFO[_64]` has cryptid != 0.
+    pub encrypted: bool,
+    /// Virtual-address range `[start, end)` of the encrypted code, when known,
+    /// so a caller can tell which functions are affected (the unencrypted stub
+    /// on page 0 is readable).
+    pub encrypted_range: Option<(u64, u64)>,
     /// Non-fatal parsing problems.
     pub warnings: Vec<String>,
 }
@@ -156,13 +164,17 @@ impl Image {
         self.segments
             .iter()
             .find(|s| s.file_size > 0 && off >= s.file_offset && off - s.file_offset < s.file_size)
-            .map(|s| s.vaddr + (off - s.file_offset))
+            .and_then(|s| s.vaddr.checked_add(off - s.file_offset))
     }
 
     pub fn va_to_offset(&self, va: u64) -> Option<u64> {
         let s = self.segment_for(va)?;
-        let d = va - s.vaddr;
-        (d < s.file_size).then_some(s.file_offset + d)
+        let d = va.checked_sub(s.vaddr)?;
+        if d < s.file_size {
+            s.file_offset.checked_add(d)
+        } else {
+            None
+        }
     }
 
     /// Name of the section containing `va`.

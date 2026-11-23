@@ -15,6 +15,8 @@
 //! - Heavy tools (JVM / Python analysers, antivirus) run one at a time.
 //! - Results are cached on disk by (file sha-256, tool, tool version).
 
+pub mod angr;
+pub mod classes;
 pub mod compare;
 pub mod decompile;
 pub mod runners;
@@ -121,6 +123,23 @@ pub static TOOLS: &[ToolDef] = &[
         license: "Apache-2.0",
         heavy: true,
         timeout_s: 900,
+        supports: native,
+        auto: false,
+        setup: None,
+    },
+    ToolDef {
+        id: "angr",
+        name: "angr",
+        what: "A second decompiler and program-analysis engine (Python), used to check Ghidra's output.",
+        kind: Kind::Decompiler,
+        // angr has no executable of its own; the adapter runs a Python
+        // interpreter with angr installed. `locate` special-cases this id.
+        bins: &["python3"],
+        install: "python3 -m pip install angr",
+        homepage: "https://angr.io",
+        license: "BSD-2-Clause",
+        heavy: true,
+        timeout_s: 300,
         supports: native,
         auto: false,
         setup: None,
@@ -348,6 +367,11 @@ pub fn which(bin: &str) -> Option<PathBuf> {
 }
 
 pub fn locate(t: &ToolDef) -> Option<PathBuf> {
+    // angr is a Python library, not an executable: its "binary" is the
+    // interpreter of the venv Drishti installed it into (or DRISHTI_ANGR_PYTHON).
+    if t.id == "angr" {
+        return angr::python();
+    }
     t.bins.iter().find_map(|b| which(b))
 }
 
@@ -448,17 +472,22 @@ pub async fn version(t: &ToolDef, bin: &Path) -> Option<String> {
                 })
             }),
         _ => {
-            let arg = match t.id {
-                "exiftool" => "-ver",
-                "ipsw" => "version",
-                "radare2" => "-v",
-                // olevba prints its banner (with the version) when run bare.
-                "oletools" => "",
-                _ => "--version",
-            };
             let mut c = tokio::process::Command::new(bin);
-            if !arg.is_empty() {
-                c.arg(arg);
+            if t.id == "angr" {
+                // The interpreter's own version is not angr's; ask the library.
+                c.args(["-c", "import angr; print(angr.__version__)"]);
+            } else {
+                let arg = match t.id {
+                    "exiftool" => "-ver",
+                    "ipsw" => "version",
+                    "radare2" => "-v",
+                    // olevba prints its banner (with the version) when run bare.
+                    "oletools" => "",
+                    _ => "--version",
+                };
+                if !arg.is_empty() {
+                    c.arg(arg);
+                }
             }
             c.stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -979,11 +1008,10 @@ pub async fn for_binary(
     axum::extract::Path(sha): axum::extract::Path<String>,
 ) -> R<axum::Json<Value>> {
     let s = crate::api::session(&st, &sha).await?;
-    let fmt = s.info.format;
     let mut out = Vec::new();
     for t in TOOLS
         .iter()
-        .filter(|t| (t.supports)(fmt) && t.kind != Kind::Decompiler)
+        .filter(|t| (t.supports)(s.info.format) && t.kind != Kind::Decompiler)
     {
         let path = locate(t);
         let ver = match &path {
@@ -1195,4 +1223,58 @@ pub fn facts_from_results(st: &Shared, sha: &str) -> String {
         }
     }
     f
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::*;
+
+    /// Spec §8 / Phase 3 acceptance: a worker run by Drishti must not be able
+    /// to reach the network. This starts a real tool process under the same
+    /// sandbox profile `run()` uses and asserts the connection is refused —
+    /// not merely that DNS fails, so it connects to a raw IP with no lookup.
+    #[tokio::test]
+    async fn worker_cannot_reach_the_network() {
+        if !sandbox_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("drishti-net-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let st = crate::state::cli_state(&dir).expect("state");
+        let tool = def("radare2").expect("a tool definition");
+        let out = run(
+            &st,
+            RunSpec {
+                tool,
+                bin: PathBuf::from("/usr/bin/curl"),
+                args: vec![
+                    OsString::from("-sS"),
+                    OsString::from("-m"),
+                    OsString::from("4"),
+                    OsString::from("http://1.1.1.1/"),
+                ],
+                work: dir.join("work"),
+                extra_writable: Vec::new(),
+                env: Vec::new(),
+                timeout: Duration::from_secs(20),
+                stdout_cap: 1 << 20,
+            },
+        )
+        .await
+        .expect("run");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!out.timed_out, "worker hung instead of failing fast");
+        assert!(
+            out.code != Some(0),
+            "worker reached the network — the sandbox did not deny it"
+        );
+        let msg = format!("{} {}", out.stderr, String::from_utf8_lossy(&out.stdout));
+        assert!(
+            msg.contains("not permitted")
+                || msg.contains("Couldn't connect")
+                || msg.contains("Could not connect")
+                || msg.contains("Failed to connect"),
+            "worker failed for an unrelated reason: {msg}"
+        );
+    }
 }

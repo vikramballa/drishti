@@ -85,6 +85,15 @@ pub struct X86Table {
 }
 
 /// x86 / x86-64 decoder (iced-x86).
+/// Decoder bitness for an x86 image: 32 for `X86`, 64 otherwise.
+pub(crate) fn x86_bits(img: &drishti_loader::Image) -> u32 {
+    if img.arch == drishti_model::Arch::X86 {
+        32
+    } else {
+        64
+    }
+}
+
 pub fn decode_x86(bytes: &[u8], addr: u64, bitness: u32, out: &mut XInsn) -> Option<Decoded> {
     if bytes.is_empty() {
         return None;
@@ -191,7 +200,7 @@ pub fn decode_x86(bytes: &[u8], addr: u64, bitness: u32, out: &mut XInsn) -> Opt
 }
 
 #[inline]
-fn sext(v: u64, bits: u32) -> i64 {
+pub(crate) fn sext(v: u64, bits: u32) -> i64 {
     let s = 64 - bits;
     ((v << s) as i64) >> s
 }

@@ -9,7 +9,7 @@
 //! unmatched runs between two matched anchors.
 
 use crate::analyze::{Analysis, Func};
-use crate::arch::decode_x86;
+use crate::arch::{decode_x86, x86_bits};
 use drishti_loader::Image;
 use drishti_model::{Addr, Arch, NameSource};
 use serde::Serialize;
@@ -54,7 +54,7 @@ pub fn fingerprint(img: &Image, f: &Func) -> u64 {
                 }
             }
             Arch::X86 | Arch::X86_64 => {
-                let bits = if img.arch == Arch::X86 { 32 } else { 64 };
+                let bits = x86_bits(img);
                 let mut off = 0usize;
                 while off < bytes.len() {
                     let Some(d) = decode_x86(&bytes[off..], s + off as u64, bits, &mut scratch)
@@ -333,7 +333,7 @@ fn instruction_features(img: &Image, f: &Func, out: &mut Vec<u64>) {
                 }
             }
             Arch::X86 | Arch::X86_64 => {
-                let bits = if img.arch == Arch::X86 { 32 } else { 64 };
+                let bits = x86_bits(img);
                 let mut off = 0usize;
                 while off < bytes.len() && budget > 0 {
                     budget -= 1;

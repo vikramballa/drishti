@@ -8,6 +8,7 @@ description = "Drishti intermediate representation (P-code-like, typed, bit-widt
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }

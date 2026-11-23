@@ -180,6 +180,301 @@ enum Cmd {
         #[arg(long)]
         data: Option<PathBuf>,
     },
+    /// Shred an app bundle: unpack a .app directory or .ipa, show its
+    /// executable, embedded frameworks, app extensions, third-party SDKs,
+    /// capabilities and URL schemes.
+    App {
+        /// Path to a .app directory or an .ipa archive.
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Android native libraries: the machine code an APK ships in
+    /// `lib/<abi>/*.so`. Extracts them safely (bounded, path-checked), hashes
+    /// and identifies each; with `--out DIR` they are written out so they can
+    /// be opened with `drishti disasm`/`decompile`.
+    Natives {
+        /// An .apk / .xapk / .zip containing `lib/<abi>/*.so`.
+        path: PathBuf,
+        /// Write the libraries into this directory (default: the temp dir).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Dump an app's Objective-C / Swift classes and methods (via radare2).
+    /// Method names survive stripping, so `--filter chat` or `--filter store`
+    /// finds the code behind a feature; each method shows its address for
+    /// `drishti decompile`.
+    Classes {
+        /// A .app bundle directory or a Mach-O file.
+        path: PathBuf,
+        /// Only classes/methods whose name contains this (case-insensitive).
+        #[arg(long, short)]
+        filter: Option<String>,
+        /// Also print every method (otherwise only a per-class count unless filtered).
+        #[arg(long)]
+        methods: bool,
+        #[arg(long)]
+        arch: Option<String>,
+        #[arg(long, default_value_t = 60)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Decompile one function to readable pseudo-C (via radare2; Ghidra-quality
+    /// when the r2ghidra plugin is installed). Get an address from
+    /// `drishti classes --filter …` or `drishti functions`.
+    Decompile {
+        /// A .app bundle directory or a Mach-O file.
+        path: PathBuf,
+        /// Function address, e.g. 0x1002f73bc.
+        addr: String,
+        #[arg(long)]
+        arch: Option<String>,
+    },
+    /// Attention map: find the code that implements engagement mechanics
+    /// (endless feed, autoplay, prefetch, notifications, badges, streaks) and
+    /// that measures your attention (time spent, watch time, impressions,
+    /// scroll signals), plus remote experiments and ranking. Works on a .app,
+    /// Mach-O, .ipa, .apk/.xapk or .dex. Each finding names the class, method
+    /// or variable; explain one with `drishti explain`.
+    Attention {
+        /// A .app folder, Mach-O, .ipa, .apk/.xapk/.apkm or .dex.
+        path: PathBuf,
+        /// Only mechanics whose id or title contains this (e.g. watch, autoplay).
+        #[arg(long, short)]
+        only: Option<String>,
+        /// Evidence items shown per mechanic.
+        #[arg(long, default_value_t = 8)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What can this app learn about your device? Every privacy-relevant input
+    /// it can reach — battery & charging, screen, motion, clipboard, location,
+    /// contacts, photos, the advertising ID, other apps, network/SIM details —
+    /// each marked declared (plist/permission) and reachable in code, with the
+    /// names behind it. A source reachable but not declared is the flag.
+    Data {
+        /// A .app folder, Mach-O, .ipa, .apk/.xapk/.apkm or .dex.
+        path: PathBuf,
+        /// Only this group (device-state, identity, sensors, personal-data,
+        /// app-context) or a source id (battery, location, …).
+        #[arg(long, short)]
+        only: Option<String>,
+        /// Evidence samples shown per source.
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read a React Native **Hermes bytecode** bundle: the bytecode version,
+    /// source hash, the string table (analytics event names, config keys, URLs
+    /// and every function, property and module name the JavaScript uses), the
+    /// function table and the Metro module names. Works on the bundle itself
+    /// (`index.android.bundle`, `main.jsbundle`, `.hbc`), on an app folder, or
+    /// on an archive that contains one (.apk/.xapk, .ipa).
+    Hermes {
+        /// A bundle, or an app/archive that contains one.
+        path: PathBuf,
+        /// List the strings (they are counted but not listed otherwise).
+        #[arg(long)]
+        strings: bool,
+        /// Most strings listed.
+        #[arg(long, default_value_t = 80)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The limits and weights an app's code compares against and scales by, in
+    /// plain words — the "knobs" behind ranking, timers and thresholds. Each
+    /// rule names the function it lives in; `drishti explain` any address.
+    Rules {
+        /// A Mach-O (or a .app's main executable), ARM64.
+        file: PathBuf,
+        /// Most functions walked.
+        #[arg(long, default_value_t = 4000)]
+        limit: usize,
+        /// Only rules whose kind, function or text contains this (threshold,
+        /// weight, ratio, percent, comparison, or a function name).
+        #[arg(long, short)]
+        only: Option<String>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        arch: Option<String>,
+    },
+    /// Prove that untrusted input reaches a dangerous call: interpret the
+    /// lifted IR (AArch64 or x86-64) and follow the value from a source
+    /// (read/recv/ReadFile/getenv/…) into a risky API, across calls, naming
+    /// the exact argument that carries the bytes.
+    Taint {
+        /// A Mach-O, ELF or PE (or a .app's main executable), ARM64 or x86-64.
+        file: PathBuf,
+        /// Only flows whose function, source or sink contains this.
+        #[arg(long, short)]
+        only: Option<String>,
+        /// Most functions to interpret.
+        #[arg(long, default_value_t = 4000)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        arch: Option<String>,
+    },
+    /// Build SSA for each function (spec §7.4 / milestone B4): dominators,
+    /// natural loops, φ placement, constant propagation and dead-code
+    /// elimination, with a verifier that checks every use is dominated by its
+    /// one definition. ARM64.
+    Ssa {
+        /// A Mach-O (or a .app's main executable), ARM64.
+        file: PathBuf,
+        /// Only functions whose name contains this.
+        #[arg(long, short)]
+        only: Option<String>,
+        /// Most functions to build.
+        #[arg(long, default_value_t = 3000)]
+        limit: usize,
+        /// Print the SSA form of the matching functions.
+        #[arg(long)]
+        show: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        arch: Option<String>,
+    },
+    /// Recover stack frames and integer signatures (spec §7.4 / milestone B5):
+    /// frame size, callee-saved spills, argument count and return register,
+    /// from the lifted IR — ARM64 and x86-64. The parameter count is what the
+    /// code proves (a register read before it is written), never a guess from
+    /// a name.
+    Frames {
+        /// A Mach-O/ELF/PE (or a .app's main executable).
+        file: PathBuf,
+        /// Only functions whose name contains this.
+        #[arg(long, short)]
+        only: Option<String>,
+        /// Most functions to recover.
+        #[arg(long, default_value_t = 400)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        arch: Option<String>,
+    },
+    /// The whole app explained: its feature areas, each class's role and key
+    /// functions in plain words, how it starts, and what libraries it is built
+    /// on. Then `drishti explain` any function it lists.
+    Understand {
+        /// A .app folder, Mach-O, .ipa, .apk/.xapk or .dex.
+        path: PathBuf,
+        /// Only this area (id or title, e.g. auth, connection).
+        #[arg(long, short)]
+        area: Option<String>,
+        /// Classes shown per area.
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Security & privacy review of an app (.app, .ipa, Mach-O, .apk/.xapk),
+    /// mapped to OWASP MASVS v2: transport security, weak crypto, hard-coded
+    /// secrets, debug builds, entitlements, exported components, WebViews,
+    /// trackers, privacy manifest vs code, plus a component inventory (SBOM).
+    /// Give a folder to review every app in it. Exit code 2 when a --policy fails.
+    Vet {
+        /// An app, or a folder of apps (.app/.ipa/.apk/.xapk) to review them all.
+        path: PathBuf,
+        /// Organisation policy (JSON): fail_on, min_score, deny_findings,
+        /// waive_findings, deny_components, deny_tracking_sdks,
+        /// deny_permissions, deny_endpoints.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Print the report as Markdown (for sharing / evidence files).
+        #[arg(long)]
+        md: bool,
+        /// Write report.json, report.md and sbom.cdx.json for each app here.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Check that a saved report.json is unchanged (integrity digest).
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Software bill of materials (CycloneDX 1.5 JSON) of an app: embedded
+    /// frameworks, libraries and .so files with versions and SHA-256, and
+    /// libraries linked in statically (recognised by their class names).
+    Sbom {
+        path: PathBuf,
+        /// Write to this file instead of standard output.
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
+    /// What does this function calculate? Walks one ARM64 function (a Mach-O or
+    /// an app's main executable) and explains in plain words what it reads,
+    /// works out, compares and stores — or, with --java, one Java method of an
+    /// Android app (via JADX).
+    Explain {
+        /// A .app folder or Mach-O (native), or a .apk/.dex (with --java).
+        path: PathBuf,
+        /// Function address (native), e.g. 0x1016f7eec.
+        addr: Option<String>,
+        /// Java method as CLASS.METHOD, e.g. com.example.Feed.onScroll.
+        #[arg(long)]
+        java: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Who uses a variable or method: every function that reads or changes
+    /// an instance variable (or calls a method), and what it does there.
+    /// NAME: Class._ivar, Class.selector, -[Class sel], 0xADDR (native) or
+    /// com.example.Class.member (Android).
+    Uses {
+        /// A .app folder, Mach-O, .apk/.xapk or .dex.
+        path: PathBuf,
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Decompile an Android/Java app (.apk, .dex, .jar, .class) back to Java
+    /// source with JADX, and report the tree (package, permissions, file count).
+    Source {
+        /// Path to a .apk / .dex / .jar / .class file.
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Patch machine-code bytes in an app, on a copy (Phase E). Writes the
+    /// bytes at the file offset for --at, then re-signs so it will run.
+    /// GATED: pass --i-own-this to confirm you own or are authorized to modify
+    /// this app. Drishti patches only your own / authorized apps.
+    Patch {
+        /// A .app bundle directory or a Mach-O file (your own / authorized).
+        path: PathBuf,
+        /// Virtual address to patch, e.g. 0x1002f73bc.
+        #[arg(long)]
+        at: String,
+        /// Replacement bytes as hex, e.g. "1f2003d5" (an AArch64 NOP).
+        #[arg(long)]
+        bytes: String,
+        #[arg(long)]
+        arch: Option<String>,
+        /// Output copy (default: <name>-patched beside the input).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Re-sign the patched copy so the OS will run it.
+        #[arg(long)]
+        sign: bool,
+        /// Signing identity for --sign ("-" = ad-hoc, the default).
+        #[arg(long, default_value = "-")]
+        identity: String,
+        /// Confirm you own or are authorized to modify this app.
+        #[arg(long = "i-own-this")]
+        i_own_this: bool,
+    },
     /// Print the normalized JSON Schema.
     Schema,
     /// List engines and their availability.
@@ -305,6 +600,14 @@ fn load(
         Err(e) => return Err(e.into()),
     };
     Ok((blob, img))
+}
+
+/// Display name of every symbol, by address.
+fn symbol_names(img: &Image) -> std::collections::HashMap<u64, String> {
+    img.symbols
+        .iter()
+        .map(|s| (s.addr.0, s.display_name().to_string()))
+        .collect()
 }
 
 fn now_rfc3339() -> String {
@@ -502,11 +805,7 @@ fn main() -> Result<()> {
                     .or(img.code.first().map(|c| c.start))
                     .context("no entry point")?,
             };
-            let syms: std::collections::HashMap<u64, String> = img
-                .symbols
-                .iter()
-                .map(|s| (s.addr.0, s.display_name().to_string()))
-                .collect();
+            let syms = symbol_names(&img);
             let namer = |t: u64| {
                 syms.get(&t)
                     .cloned()
@@ -540,7 +839,7 @@ fn main() -> Result<()> {
             let (_blob, img) = load(&file, &arch)?;
             let img = img.context("not a native binary")?;
             if !drishti_disasm::lift::supported(&img) {
-                anyhow::bail!("no lifter for {:?} yet (AArch64 only)", img.arch);
+                anyhow::bail!("no lifter for {:?} yet (AArch64 and x86-64 only)", img.arch);
             }
             let t = Instant::now();
             let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
@@ -865,11 +1164,7 @@ fn main() -> Result<()> {
                 let img = img.context("instruction search needs a native binary")?;
                 let pat = InsnPattern::compile(&query, regex, case).map_err(anyhow::Error::msg)?;
                 let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
-                let syms: std::collections::HashMap<u64, String> = img
-                    .symbols
-                    .iter()
-                    .map(|s| (s.addr.0, s.display_name().to_string()))
-                    .collect();
+                let syms = symbol_names(&img);
                 let namer = |x: u64| {
                     a.function_at(x)
                         .map(|f| f.name.to_string())
@@ -917,11 +1212,10 @@ fn main() -> Result<()> {
             }
             q.width = match width {
                 None => None,
-                Some(8) => Some(1),
-                Some(16) => Some(2),
-                Some(32) => Some(4),
-                Some(64) => Some(8),
-                Some(w) => anyhow::bail!("--width {w} must be 8, 16, 32 or 64"),
+                Some(w) => Some(
+                    eng::width_bytes(u64::from(w))
+                        .with_context(|| format!("--width {w} must be 8, 16, 32 or 64"))?,
+                ),
             };
             q.endian = match endian.as_str() {
                 "le" | "little" => Some(Order::Little),
@@ -1050,6 +1344,681 @@ fn main() -> Result<()> {
             })?;
         }
         Cmd::Mcp { data } => mcp::run(&data.unwrap_or_else(drishti_server::default_data_dir))?,
+        Cmd::App { path, json } => {
+            let report = drishti_bundle::analyze(&path)
+                .with_context(|| format!("shredding {}", path.display()))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_bundle(&report);
+            }
+        }
+        Cmd::Natives { path, out, json } => {
+            let dir = out.unwrap_or_else(|| {
+                std::env::temp_dir().join(format!("drishti-natives-{}", std::process::id()))
+            });
+            let libs = drishti_bundle::native::extract_native_libs(&path, &dir)
+                .with_context(|| format!("reading native libraries from {}", path.display()))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&libs)?);
+            } else if libs.is_empty() {
+                println!("No native libraries (lib/<abi>/*.so) in {}", path.display());
+            } else {
+                for l in &libs {
+                    println!(
+                        "{:<44} {:>9} KB  {:<12} {:<10} {}",
+                        l.path,
+                        l.size / 1024,
+                        l.abi.clone().unwrap_or_else(|| "-".into()),
+                        l.arch,
+                        &l.sha256[..16.min(l.sha256.len())]
+                    );
+                }
+                println!(
+                    "\nExtracted {} library(ies) to {}",
+                    libs.len(),
+                    dir.display()
+                );
+                println!(
+                    "Analyse one with: drishti disasm <file>   (or `drishti decompile <file> <addr>`)"
+                );
+            }
+        }
+        Cmd::Classes {
+            path,
+            filter,
+            methods,
+            arch,
+            limit,
+            json,
+        } => {
+            let exe = drishti_bundle::main_executable(&path).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no Mach-O found at {} (for an .ipa, extract the app first)",
+                    path.display()
+                )
+            })?;
+            let dump = drishti_server::classes_cli(
+                &drishti_server::default_data_dir(),
+                &exe,
+                parse_arch(&arch)?,
+            )?;
+            print_classes(&dump, filter.as_deref(), methods, limit, json)?;
+        }
+        Cmd::Decompile { path, addr, arch } => {
+            let exe = drishti_bundle::main_executable(&path).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no Mach-O found at {} (for an .ipa, extract the app first)",
+                    path.display()
+                )
+            })?;
+            let a = Addr::parse(&addr).context("bad address")?.0;
+            let code = drishti_server::decompile_cli(
+                &drishti_server::default_data_dir(),
+                &exe,
+                parse_arch(&arch)?,
+                a,
+            )?;
+            print!("{code}");
+        }
+        Cmd::Data {
+            path,
+            only,
+            limit,
+            json,
+        } => {
+            let r = drishti_bundle::sources::inventory(&path).map_err(|e| anyhow::anyhow!(e))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_data(&r, only.as_deref(), limit);
+            }
+        }
+        Cmd::Hermes {
+            path,
+            strings,
+            limit,
+            json,
+        } => {
+            let r = drishti_loader::hermes::read_file(&path).map_err(|e| anyhow::anyhow!(e))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_hermes(&r, strings, limit);
+            }
+        }
+        Cmd::Rules {
+            file,
+            limit,
+            only,
+            json,
+            arch,
+        } => {
+            let (_blob, img) = load(&file, &arch)?;
+            let img = img.context("not a native binary")?;
+            let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
+            let names = drishti_loader::objc::Names::new(&img);
+            let mut r = drishti_disasm::rules::extract(
+                &img,
+                &a,
+                &names,
+                limit,
+                std::time::Duration::from_secs(20),
+            );
+            if let Some(o) = only.as_deref() {
+                let o = o.to_ascii_lowercase();
+                r.rules.retain(|x| {
+                    x.kind.contains(&o)
+                        || x.func.to_ascii_lowercase().contains(&o)
+                        || x.what.to_ascii_lowercase().contains(&o)
+                });
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_rules(&r);
+            }
+        }
+        Cmd::Taint {
+            file,
+            only,
+            limit,
+            json,
+            arch,
+        } => {
+            let (_blob, img) = load(&file, &arch)?;
+            let img = img.context("not a native binary")?;
+            let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
+            let mut r = drishti_disasm::taint::interprocedural(
+                &img,
+                &a,
+                limit,
+                std::time::Duration::from_secs(20),
+            );
+            if let Some(o) = only.as_deref() {
+                let o = o.to_ascii_lowercase();
+                r.flows.retain(|f| {
+                    f.func.to_ascii_lowercase().contains(&o)
+                        || f.source_api.to_ascii_lowercase().contains(&o)
+                        || f.sink_api.to_ascii_lowercase().contains(&o)
+                });
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_taint(&r);
+            }
+        }
+        Cmd::Ssa {
+            file,
+            only,
+            limit,
+            show,
+            json,
+            arch,
+        } => {
+            let (_blob, img) = load(&file, &arch)?;
+            let img = img.context("not a native binary")?;
+            let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
+            let want = only.as_deref().map(|s| s.to_ascii_lowercase());
+            let mut rows = Vec::new();
+            let mut shown = 0usize;
+            let mut scanned = 0usize;
+            let mut problems = 0usize;
+            let started = std::time::Instant::now();
+            for f in &a.functions {
+                if f.is_thunk || f.insns == 0 || f.insns > 6000 {
+                    continue;
+                }
+                if let Some(w) = want.as_deref()
+                    && !f.name.to_ascii_lowercase().contains(w)
+                {
+                    continue;
+                }
+                if scanned >= limit || started.elapsed() > std::time::Duration::from_secs(25) {
+                    break;
+                }
+                scanned += 1;
+                let Some((ssa_fn, sum)) = drishti_analysis::analyze_function(&img, &a, f.entry)
+                else {
+                    continue;
+                };
+                problems += sum.errors.len();
+                if json {
+                    rows.push(serde_json::json!({
+                        "name": sum.name,
+                        "entry": sum.entry,
+                        "blocks": sum.blocks,
+                        "values": sum.values,
+                        "phis": sum.phis,
+                        "loops": sum.loops,
+                        "irreducible": sum.irreducible,
+                        "folded": sum.folded,
+                        "removed": sum.removed,
+                        "errors": sum.errors,
+                    }));
+                } else {
+                    println!(
+                        "{:<28} {:#012x}  {:>4} blocks  {:>5} values  {:>3} φ  {:>3} loops  folded {:>4}  removed {:>4}{}",
+                        sum.name,
+                        sum.entry,
+                        sum.blocks,
+                        sum.values,
+                        sum.phis,
+                        sum.loops,
+                        sum.folded,
+                        sum.removed,
+                        if sum.errors.is_empty() {
+                            String::new()
+                        } else {
+                            format!("  ⚠ {}", sum.errors.len())
+                        }
+                    );
+                    for e in &sum.errors {
+                        println!("      ! {e}");
+                    }
+                    if show {
+                        shown += 1;
+                        println!("{}", ssa_fn.text());
+                    }
+                }
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "functions": rows,
+                        "functions_scanned": scanned,
+                        "verifier_problems": problems,
+                    }))?
+                );
+            } else {
+                println!(
+                    "\nSSA — {} function(s), {} verifier problem(s){}",
+                    scanned,
+                    problems,
+                    if shown > 0 {
+                        ""
+                    } else {
+                        "  (--show prints the form)"
+                    }
+                );
+            }
+        }
+        Cmd::Frames {
+            file,
+            only,
+            limit,
+            json,
+            arch,
+        } => {
+            let (_blob, img) = load(&file, &arch)?;
+            let img = img.context("not a native binary")?;
+            let abi = drishti_analysis::abi::Abi::of(&img)
+                .context("no calling convention for this architecture")?;
+            let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
+            let want = only.as_deref().map(|s| s.to_ascii_lowercase());
+            let mut rows = Vec::new();
+            let mut scanned = 0usize;
+            let (mut checked, mut agree) = (0usize, 0usize);
+            let mut ctx = drishti_analysis::abi::AbiCtx::new(&img, &a)
+                .context("no calling convention for this architecture")?;
+            for f in &a.functions {
+                if f.is_thunk || f.insns == 0 || f.insns > 6000 {
+                    continue;
+                }
+                if let Some(w) = want.as_deref()
+                    && !f.name.to_ascii_lowercase().contains(w)
+                {
+                    continue;
+                }
+                if scanned >= limit {
+                    break;
+                }
+                let Some((_, frame, sig)) = ctx.analyze(f.entry) else {
+                    continue;
+                };
+                scanned += 1;
+                if let Some(ok) = frame.agrees {
+                    checked += 1;
+                    agree += usize::from(ok);
+                }
+                let unwind_json = frame.unwind.as_ref().map(|u| {
+                    serde_json::json!({
+                        "source": u.source.name(),
+                        "size": u.size,
+                        "uses_fp": u.uses_fp,
+                        "saved": u.saved.iter().map(|(r, o)| serde_json::json!({"reg": r, "offset": o})).collect::<Vec<_>>(),
+                    })
+                });
+                if json {
+                    rows.push(serde_json::json!({
+                        "name": f.name,
+                        "entry": f.entry,
+                        "frame_size": frame.size,
+                        "uses_fp": frame.uses_fp,
+                        "saves_fp": frame.saves_fp,
+                        "saves_lr": frame.saves_lr,
+                        "saved": frame.saved,
+                        "slots": frame.slots.iter().map(|(r, o)| serde_json::json!({"reg": r, "offset": o})).collect::<Vec<_>>(),
+                        "shrink_wrapped": frame.shrink_wrapped,
+                        "unwind": unwind_json,
+                        "unwind_agrees": frame.agrees,
+                        "params": sig.params,
+                        "param_regs": sig.param_regs,
+                        "returns": sig.returns,
+                    }));
+                } else {
+                    let check = match (&frame.unwind, frame.agrees) {
+                        (Some(u), Some(true)) => format!("  = {}", u.source.name()),
+                        (Some(u), _) => format!("  ≠ {} {:?}", u.source.name(), u.saved),
+                        _ => String::new(),
+                    };
+                    let slots: Vec<String> = frame
+                        .slots
+                        .iter()
+                        .map(|(r, o)| format!("{r}@{o}"))
+                        .collect();
+                    println!(
+                        "{:<28} {:#012x}  frame {:#5x}  {}  params {} [{}]  ret {}  saves {}{}{}",
+                        f.name,
+                        f.entry,
+                        frame.size,
+                        if frame.uses_fp { "fp" } else { "--" },
+                        sig.params,
+                        sig.param_regs.join(","),
+                        if sig.returns { "yes" } else { "?" },
+                        if slots.is_empty() {
+                            "-".to_string()
+                        } else {
+                            slots.join(" ")
+                        },
+                        if frame.shrink_wrapped {
+                            " (shrink-wrapped)"
+                        } else {
+                            ""
+                        },
+                        check
+                    );
+                }
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "abi": abi.name(),
+                        "functions": rows,
+                        "functions_scanned": scanned,
+                        "unwind_checked": checked,
+                        "unwind_agree": agree,
+                    }))?
+                );
+            } else {
+                println!(
+                    "\nFrames — {} function(s), ABI {}; {}/{} frames agree with the unwind table",
+                    scanned,
+                    abi.name(),
+                    agree,
+                    checked
+                );
+            }
+        }
+        Cmd::Understand {
+            path,
+            area,
+            limit,
+            json,
+        } => {
+            let v = drishti_server::understand_cli(&drishti_server::default_data_dir(), &path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&v["map"])?);
+            } else {
+                print_understand(&v, area.as_deref(), limit);
+            }
+        }
+        Cmd::Vet {
+            path,
+            policy,
+            json,
+            md,
+            out,
+            verify,
+        } => {
+            use drishti_bundle::vet;
+            if verify {
+                let r: vet::VetReport = serde_json::from_slice(
+                    &std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?,
+                )
+                .context("not a Drishti vet report.json")?;
+                if vet::verify(&r) {
+                    println!(
+                        "✓ unchanged — report {} for {} (input SHA-256 {}), generated {}",
+                        r.meta.report_sha256, r.app.name, r.meta.input_sha256, r.meta.generated
+                    );
+                } else {
+                    println!("✗ MODIFIED — the report's content no longer matches its digest");
+                    std::process::exit(3);
+                }
+                return Ok(());
+            }
+            let pol: Option<vet::Policy> = match &policy {
+                Some(p) => Some(
+                    serde_json::from_slice(
+                        &std::fs::read(p).with_context(|| format!("reading {}", p.display()))?,
+                    )
+                    .with_context(|| format!("policy {} is not valid JSON", p.display()))?,
+                ),
+                None => None,
+            };
+            let is_app = path.is_file()
+                || path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("app"));
+            let apps = if is_app {
+                vec![path.clone()]
+            } else {
+                vet::find_apps(&path, 1000)
+            };
+            if apps.is_empty() {
+                anyhow::bail!(
+                    "no apps (.app, .ipa, .apk, .xapk) found in {}",
+                    path.display()
+                );
+            }
+            let batch = apps.len() > 1;
+            let mut failed = 0usize;
+            let mut rows = Vec::new();
+            for a in &apps {
+                let r = match vet::vet(a) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        eprintln!("{}: {e}", a.display());
+                        rows.push(format!("{}\t-\t-\t-\t-\terror: {e}", a.display()));
+                        continue;
+                    }
+                };
+                let pr = pol.as_ref().map(|p| vet::apply(p, &r));
+                if pr.as_ref().is_some_and(|p| !p.passed) {
+                    failed += 1;
+                }
+                if let Some(dir) = &out {
+                    let sub = if batch {
+                        dir.join(sanitize(&r.app.name))
+                    } else {
+                        dir.clone()
+                    };
+                    std::fs::create_dir_all(&sub)?;
+                    std::fs::write(sub.join("report.json"), serde_json::to_vec_pretty(&r)?)?;
+                    std::fs::write(sub.join("report.md"), vet::markdown(&r, pr.as_ref()))?;
+                    std::fs::write(
+                        sub.join("sbom.cdx.json"),
+                        serde_json::to_vec_pretty(&vet::cyclonedx(&r))?,
+                    )?;
+                    if let Some(p) = &pr {
+                        std::fs::write(sub.join("policy.json"), serde_json::to_vec_pretty(p)?)?;
+                    }
+                }
+                if batch {
+                    rows.push(format!(
+                        "{}\t{}\t{} ({})\t{}/{}/{}\t{}\t{}",
+                        r.app.name,
+                        r.app.platform,
+                        r.summary.score,
+                        r.summary.grade,
+                        r.summary.high,
+                        r.summary.medium,
+                        r.summary.low,
+                        r.components.iter().filter(|c| c.tracking).count(),
+                        pr.as_ref()
+                            .map(|p| if p.passed {
+                                "pass".to_string()
+                            } else {
+                                format!("FAIL ({})", p.reasons.len())
+                            })
+                            .unwrap_or_else(|| "-".into())
+                    ));
+                } else if json {
+                    let mut v = serde_json::to_value(&r)?;
+                    if let Some(p) = &pr {
+                        v["policy"] = serde_json::to_value(p)?;
+                    }
+                    println!("{}", serde_json::to_string_pretty(&v)?);
+                } else if md {
+                    print!("{}", vet::markdown(&r, pr.as_ref()));
+                } else {
+                    print_vet(&r, pr.as_ref());
+                }
+            }
+            if batch {
+                println!("app\tplatform\tscore\thigh/med/low\ttrackers\tpolicy");
+                for r in rows {
+                    println!("{r}");
+                }
+            }
+            if let Some(d) = &out {
+                eprintln!("reports written to {}", d.display());
+            }
+            if failed > 0 {
+                eprintln!("{failed} app(s) failed the policy");
+                std::process::exit(2);
+            }
+        }
+        Cmd::Sbom { path, output } => {
+            let r = drishti_bundle::vet::vet(&path).map_err(|e| anyhow::anyhow!(e))?;
+            let j = serde_json::to_string_pretty(&drishti_bundle::vet::cyclonedx(&r))?;
+            match output {
+                Some(o) => {
+                    std::fs::write(&o, j)?;
+                    eprintln!("{} components → {}", r.components.len(), o.display());
+                }
+                None => println!("{j}"),
+            }
+        }
+        Cmd::Attention {
+            path,
+            only,
+            limit,
+            json,
+        } => {
+            let r = drishti_server::attention_cli(&drishti_server::default_data_dir(), &path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_attention(&r, only.as_deref(), limit);
+            }
+        }
+        Cmd::Explain {
+            path,
+            addr,
+            java,
+            json,
+        } => {
+            let dd = drishti_server::default_data_dir();
+            if let Some(j) = java {
+                let (class, method) = j
+                    .rsplit_once('.')
+                    .ok_or_else(|| anyhow::anyhow!("--java wants CLASS.METHOD"))?;
+                let (e, src) = drishti_server::explain_java_cli(&dd, &path, class, method)?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({"explanation": e, "source": src})
+                        )?
+                    );
+                } else {
+                    println!("{src}");
+                    print_explanation(&e, false);
+                }
+            } else {
+                let a = addr.ok_or_else(|| {
+                    anyhow::anyhow!("give a function address (or --java CLASS.METHOD)")
+                })?;
+                let a = Addr::parse(&a).context("bad address")?.0;
+                let e = drishti_server::explain_cli(&dd, &path, a)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&e)?);
+                } else {
+                    print_explanation(&e, true);
+                }
+            }
+        }
+        Cmd::Uses { path, name, json } => {
+            let v = drishti_server::uses_cli(&drishti_server::default_data_dir(), &path, &name)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                print_uses(&v);
+            }
+        }
+        Cmd::Source { path, json } => {
+            let s = drishti_server::source_cli(&drishti_server::default_data_dir(), &path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&s)?);
+            } else {
+                println!(
+                    "Recovered {} Java file{} ({} files total){} [{} ms]",
+                    s.java_files,
+                    if s.java_files == 1 { "" } else { "s" },
+                    s.files,
+                    s.package
+                        .as_deref()
+                        .map(|p| format!(", package {p}"))
+                        .unwrap_or_default(),
+                    s.duration_ms
+                );
+                if !s.permissions.is_empty() {
+                    println!("Permissions ({}):", s.permissions.len());
+                    for p in &s.permissions {
+                        println!("  • {p}");
+                    }
+                }
+                println!("Source tree: {}", s.out_dir);
+            }
+        }
+        Cmd::Patch {
+            path,
+            at,
+            bytes,
+            arch,
+            out,
+            sign,
+            identity,
+            i_own_this,
+        } => {
+            if !i_own_this {
+                bail!(
+                    "refusing to patch: pass --i-own-this to confirm you own or are authorized \
+                     to modify this app. Drishti patches only your own / authorized apps, not \
+                     other people's shipped software."
+                );
+            }
+            let addr = Addr::parse(&at).context("bad --at address")?.0;
+            let patch_bytes = drishti_bundle::patch::parse_hex(&bytes)?;
+            let out = out.unwrap_or_else(|| default_patched_path(&path));
+            if path.is_dir() {
+                drishti_bundle::patch::copy_tree(&path, &out)
+                    .with_context(|| format!("copying {} to {}", path.display(), out.display()))?;
+            } else {
+                if let Some(parent) = out.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+                std::fs::copy(&path, &out)
+                    .with_context(|| format!("copying {} to {}", path.display(), out.display()))?;
+            }
+            let macho = drishti_bundle::main_executable(&out)
+                .ok_or_else(|| anyhow::anyhow!("no Mach-O in copied app {}", out.display()))?;
+            let res =
+                drishti_bundle::patch::patch_at(&macho, parse_arch(&arch)?, addr, &patch_bytes)?;
+            println!(
+                "Patched {} byte(s) at {:#x} (file offset {:#x}) in {}",
+                res.new.len(),
+                addr,
+                res.file_offset,
+                macho.display()
+            );
+            println!("  old: {}", hex_bytes(&res.old));
+            println!("  new: {}", hex_bytes(&res.new));
+            println!("Copy: {}", out.display());
+            if sign {
+                let o = std::process::Command::new("codesign")
+                    .args(["-f", "-s", &identity])
+                    .arg(&out)
+                    .output();
+                match o {
+                    Ok(o) if o.status.success() => {
+                        println!("Re-signed with identity {identity:?}.")
+                    }
+                    Ok(o) => println!(
+                        "⚠ codesign failed: {}",
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ),
+                    Err(e) => println!("⚠ could not run codesign: {e}"),
+                }
+            } else {
+                println!("Note: not re-signed; the OS may refuse to run it. Re-run with --sign.");
+            }
+        }
         Cmd::Schema => println!(
             "{}",
             serde_json::to_string_pretty(&drishti_model::json_schema())?
@@ -1070,4 +2039,900 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn hex_bytes(b: &[u8]) -> String {
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `<name>-patched.<ext>` (or `<name>-patched.app`) beside the input.
+fn default_patched_path(p: &Path) -> PathBuf {
+    let parent = p.parent().unwrap_or(Path::new("."));
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "app".into());
+    let ext = p.extension().map(|e| e.to_string_lossy().into_owned());
+    let name = match ext {
+        Some(e) => format!("{stem}-patched.{e}"),
+        None => format!("{stem}-patched"),
+    };
+    parent.join(name)
+}
+
+fn human_size(bytes: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}
+
+fn print_classes(
+    dump: &drishti_server::tools::classes::ClassDump,
+    filter: Option<&str>,
+    methods: bool,
+    limit: usize,
+    json: bool,
+) -> Result<()> {
+    use drishti_server::tools::classes::Class;
+    let selected: Vec<Class> = match filter {
+        Some(f) => dump.matching(f),
+        None => dump.classes.clone(),
+    };
+    if json {
+        let v = serde_json::json!({
+            "class_count": dump.class_count,
+            "method_count": dump.method_count,
+            "engine": dump.engine,
+            "duration_ms": dump.duration_ms,
+            "matched": selected.len(),
+            "classes": selected,
+        });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
+
+    println!(
+        "{} classes, {} methods  [{}, {} ms]",
+        dump.class_count, dump.method_count, dump.engine, dump.duration_ms
+    );
+    if let Some(f) = filter {
+        let nmeth: usize = selected.iter().map(|c| c.methods.len()).sum();
+        println!(
+            "{} classes / {} methods match \"{f}\":\n",
+            selected.len(),
+            nmeth
+        );
+    }
+    // With a filter, always show the matching methods (that's the point).
+    let show_methods = methods || filter.is_some();
+    for c in selected.iter().take(limit) {
+        let sup = c
+            .super_name
+            .as_deref()
+            .map(|s| format!(" : {s}"))
+            .unwrap_or_default();
+        println!(
+            "{} [{}]{sup}  ({} methods)",
+            c.name,
+            c.lang,
+            c.methods.len()
+        );
+        if show_methods {
+            for m in &c.methods {
+                println!("    {:#011x}  {}", m.addr, m.name);
+            }
+        }
+    }
+    if selected.len() > limit {
+        println!("\n… {} more (raise --limit)", selected.len() - limit);
+    }
+    if filter.is_some() {
+        println!("\nTip: drishti decompile {{file}} <address> — read one method's code.");
+    }
+    Ok(())
+}
+
+fn print_bundle(r: &drishti_bundle::BundleReport) {
+    println!(
+        "{}  [{:?} · {:?}]",
+        r.name.as_deref().unwrap_or("(unnamed)"),
+        r.kind,
+        r.platform
+    );
+    if let Some(id) = &r.bundle_id {
+        println!("  id        {id}");
+    }
+    match (&r.version, &r.build) {
+        (Some(v), Some(b)) => println!("  version   {v} ({b})"),
+        (Some(v), None) => println!("  version   {v}"),
+        _ => {}
+    }
+    if let Some(m) = &r.min_os {
+        println!("  min OS    {m}");
+    }
+    println!(
+        "  size      {} across {} files",
+        human_size(r.total_size),
+        r.resource_count
+    );
+
+    if let Some(e) = &r.executable {
+        let archs: Vec<String> = e
+            .archs
+            .iter()
+            .map(|a| format!("{a:?}").to_lowercase())
+            .collect();
+        print!(
+            "\nExecutable: {} ({}, {}",
+            e.name,
+            format!("{:?}", e.format).to_lowercase(),
+            human_size(e.size)
+        );
+        if !archs.is_empty() {
+            print!(", {}", archs.join("+"));
+        }
+        match e.is_stripped {
+            Some(true) => print!(", stripped"),
+            Some(false) => print!(", has symbols"),
+            None => {}
+        }
+        if let Some(n) = e.linked_libraries {
+            print!(", {n} linked libs");
+        }
+        println!(")");
+    }
+
+    if !r.sdks.is_empty() {
+        println!("\nThird-party SDKs ({}):", r.sdks.len());
+        for s in &r.sdks {
+            println!("  • {:<24} {:<18} ({})", s.name, s.category, s.evidence);
+        }
+    }
+
+    if !r.capabilities.is_empty() {
+        println!("\nCapabilities ({}):", r.capabilities.len());
+        for c in &r.capabilities {
+            println!("  • {:<22} [{}] {}", c.name, c.source, c.detail);
+        }
+    }
+
+    if !r.frameworks.is_empty() {
+        println!("\nEmbedded frameworks ({}):", r.frameworks.len());
+        for f in &r.frameworks {
+            println!("  • {:<40} {}", f.name, human_size(f.size));
+        }
+    }
+
+    if !r.extensions.is_empty() {
+        println!("\nApp extensions ({}):", r.extensions.len());
+        for e in &r.extensions {
+            println!("  • {e}");
+        }
+    }
+
+    if !r.permissions.is_empty() {
+        println!("\nPermissions ({}):", r.permissions.len());
+        for p in &r.permissions {
+            println!("  • {p}");
+        }
+    }
+
+    if !r.url_schemes.is_empty() {
+        println!("\nURL schemes: {}", r.url_schemes.join(", "));
+    }
+
+    for w in &r.warnings {
+        println!("\n⚠ {w}");
+    }
+}
+
+fn print_taint(r: &drishti_disasm::taint::TaintReport) {
+    println!(
+        "Value-flow taint — {} proven flow(s) in {} function(s) of {} read{}",
+        r.flows.len(),
+        r.functions_with_flow,
+        r.functions_scanned,
+        if r.truncated { " (partial)" } else { "" }
+    );
+    let mut last = "";
+    for f in &r.flows {
+        if f.func.as_str() != last {
+            println!("\n{}  ({:#x})", f.func, f.entry);
+            last = f.func.as_str();
+        }
+        let src = if f.source_func == f.func {
+            f.source_api.clone()
+        } else {
+            format!("{} in {}", f.source_api, f.source_func)
+        };
+        println!("  • {} (arg {}) ← {}", f.sink_api, f.arg + 1, src);
+        println!(
+            "      source {:#x} → sink {:#x}",
+            f.source_addr, f.sink_addr
+        );
+    }
+    println!("\n{}", r.note);
+}
+
+fn print_rules(r: &drishti_disasm::rules::RulesReport) {
+    println!(
+        "Rules & thresholds — {} rule(s) in {} function(s){}",
+        r.rules.len(),
+        r.functions_scanned,
+        if r.truncated { " (partial)" } else { "" }
+    );
+    if r.functions_skipped > 0 {
+        println!("  ({} very large function(s) skipped)", r.functions_skipped);
+    }
+    if !r.counts.is_empty() {
+        let s: Vec<String> = r.counts.iter().map(|(k, n)| format!("{n} {k}")).collect();
+        println!("  {}", s.join(" · "));
+    }
+    let mut last = "";
+    for x in &r.rules {
+        if x.func.as_str() != last {
+            println!("\n{}  ({:#x})", x.func, x.entry);
+            last = x.func.as_str();
+        }
+        let lim = x
+            .limit
+            .as_deref()
+            .map(|l| format!(" [{l}]"))
+            .unwrap_or_default();
+        match &x.when {
+            Some(w) => println!("  • {}{}\n      when {w}", x.what, lim),
+            None => println!("  • {}{}", x.what, lim),
+        }
+        println!("      {}", x.code);
+    }
+    println!("\n{}", r.note);
+}
+
+/// Plain-language rendering of a Hermes bytecode report.
+fn print_hermes(f: &drishti_loader::hermes::HermesFile, strings: bool, limit: usize) {
+    println!("React Native · Hermes bytecode v{}", f.version);
+    println!(
+        "  source hash {}  ·  {} functions  ·  {} strings ({} identifiers)  ·  {} bytes of string data",
+        f.source_hash, f.function_count, f.string_count, f.identifier_count, f.string_storage_size
+    );
+    if f.functions_named {
+        println!("\nFunctions ({}):", f.functions.len());
+        for (i, fun) in f.functions.iter().take(limit).enumerate() {
+            let name = fun.name.as_deref().unwrap_or("?");
+            println!(
+                "  #{i:<4} {name} ({} params, {} bytes of bytecode at +{:#x})",
+                fun.params, fun.bytecode_size, fun.offset
+            );
+        }
+        if f.functions.len() > limit {
+            println!("  … {} more", f.functions.len() - limit);
+        }
+    } else {
+        println!(
+            "\nFunctions: {} (this Hermes version's function headers are not decoded; the \
+             names are in the string list below)",
+            f.function_count
+        );
+    }
+    if !f.modules.is_empty() {
+        println!("\nMetro modules ({}):", f.modules.len());
+        for m in f.modules.iter().take(limit) {
+            println!("  {} → function #{}", m.name, m.function);
+        }
+    }
+    if strings {
+        println!(
+            "\nStrings ({} shown of {}):",
+            f.strings.len().min(limit),
+            f.string_count
+        );
+        for s in f.strings.iter().take(limit) {
+            println!("  {}{}", if s.identifier { "# " } else { "  " }, s.value);
+        }
+        if f.strings.len() > limit {
+            println!("  … {} more", f.strings.len() - limit);
+        }
+    } else {
+        println!(
+            "\nStrings: {} stored; run with --strings to list them",
+            f.string_count
+        );
+    }
+    for n in &f.notes {
+        println!("\nNote: {n}");
+    }
+}
+
+fn print_data(r: &drishti_bundle::sources::Report, only: Option<&str>, limit: usize) {
+    use drishti_bundle::sources::GROUPS;
+    println!("{}  [{}]", r.app, r.platform);
+    println!("  {}", r.source);
+    let reachable = r.sources.iter().filter(|s| s.reachable).count();
+    let declared = r.sources.iter().filter(|s| s.declared).count();
+    println!(
+        "  {reachable} source{} reachable in code · {declared} declared",
+        if reachable == 1 { "" } else { "s" }
+    );
+    if !r.undeclared.is_empty() {
+        println!(
+            "\n  ⚠ reachable in code but not declared (where a declaration is expected): {}",
+            r.undeclared.join(", ")
+        );
+    }
+    if !r.declared_unused.is_empty() {
+        println!(
+            "  · declared but no matching code (dead capability): {}",
+            r.declared_unused.join(", ")
+        );
+    }
+    let want = only.map(|s| s.to_ascii_lowercase());
+    let keeps = |id: &str, title: &str, group: &str, group_title: &str| -> bool {
+        let Some(w) = &want else { return true };
+        id.to_ascii_lowercase().contains(w)
+            || title.to_ascii_lowercase().contains(w)
+            || group.to_ascii_lowercase().contains(w)
+            || group_title.to_ascii_lowercase().contains(w)
+    };
+    let mut shown = 0usize;
+    for g in GROUPS {
+        let items: Vec<_> = r
+            .sources
+            .iter()
+            .filter(|s| s.group == g.id && keeps(&s.id, &s.title, &s.group, g.title))
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        shown += items.len();
+        println!("\n{}:", g.title);
+        for s in items {
+            let mut tags = Vec::new();
+            if s.requires_declaration {
+                tags.push(if s.declared {
+                    "declared"
+                } else {
+                    "not declared"
+                });
+            }
+            if s.reachable {
+                tags.push("in code");
+            }
+            if s.can_leave_device {
+                tags.push("can leave the device");
+            }
+            let mark = if s.undeclared() { "⚠" } else { "•" };
+            println!(
+                "  {mark} {:<28} [{}]  {}",
+                s.title,
+                tags.join(", "),
+                if s.reachable {
+                    format!("{} hit(s)", s.hits)
+                } else {
+                    String::new()
+                }
+            );
+            println!("      {}", s.what);
+            if s.undeclared() {
+                println!("      why it matters: {}", s.risk);
+            }
+            for e in s.evidence.iter().take(limit) {
+                println!("      · {:<10} {}", e.kind, e.text);
+            }
+        }
+    }
+    if want.is_some() && shown == 0 {
+        println!("\n(no source matched --only {})", only.unwrap_or(""));
+    }
+    println!("\n{}", r.note);
+    for n in &r.notes {
+        println!("note: {n}");
+    }
+}
+
+fn print_understand(v: &serde_json::Value, only: Option<&str>, limit: usize) {
+    use serde_json::Value;
+    let s = |x: &Value| x.as_str().unwrap_or("").to_string();
+    let m = &v["map"];
+    for line in m["story"].as_array().into_iter().flatten() {
+        println!("{}", s(line));
+    }
+    let entries = m["entries"].as_array().cloned().unwrap_or_default();
+    if !entries.is_empty() && only.is_none() {
+        println!("\n== How the system calls into it");
+        for e in entries.iter().take(12) {
+            let at = e["addr"]
+                .as_u64()
+                .map(|a| format!("  @ {a:#x}"))
+                .unwrap_or_default();
+            let meth = s(&e["method"]);
+            println!(
+                "  [{}] {}{}{at}\n      {}",
+                s(&e["kind"]),
+                s(&e["class"]),
+                if meth.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {meth}")
+                },
+                s(&e["plain"])
+            );
+        }
+    }
+    for a in m["areas"].as_array().into_iter().flatten() {
+        if let Some(o) = only {
+            let o = o.to_lowercase();
+            if !s(&a["id"]).contains(&o) && !s(&a["title"]).to_lowercase().contains(&o) {
+                continue;
+            }
+        }
+        println!(
+            "\n== {} — {} classes, {} functions\n   {}",
+            s(&a["title"]),
+            a["classes"],
+            a["functions"],
+            s(&a["blurb"])
+        );
+        for c in a["top"].as_array().into_iter().flatten().take(limit) {
+            println!(
+                "   ▸ {} [{}]  {}",
+                s(&c["name"]),
+                s(&c["role"]),
+                s(&c["summary"])
+            );
+            let holds: Vec<String> = c["holds"].as_array().into_iter().flatten().map(s).collect();
+            if !holds.is_empty() {
+                println!("       keeps: {}", holds.join(", "));
+            }
+            for f in c["key"].as_array().into_iter().flatten().take(4) {
+                let at = f["addr"]
+                    .as_u64()
+                    .map(|a| format!("  @ {a:#x}"))
+                    .unwrap_or_default();
+                println!("       · {} — {}{at}", s(&f["name"]), s(&f["plain"]));
+            }
+        }
+    }
+    let libs = m["libraries"].as_array().cloned().unwrap_or_default();
+    if !libs.is_empty() && only.is_none() {
+        println!("\n== Libraries");
+        for l in libs.iter().take(15) {
+            println!("   {} — {} ({} classes)", s(&l[0]), s(&l[1]), l[2]);
+        }
+    }
+    for n in m["notes"].as_array().into_iter().flatten() {
+        println!("note: {}", s(n));
+    }
+    println!(
+        "\nExplain a function: drishti explain <path> <address>   ·   who calls it: drishti uses <path> \"Class method\""
+    );
+}
+
+fn sanitize(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if t.is_empty() { "app".into() } else { t }
+}
+
+fn print_vet(r: &drishti_bundle::vet::VetReport, p: Option<&drishti_bundle::vet::PolicyResult>) {
+    let a = &r.app;
+    println!(
+        "{} ({}{}{})",
+        a.name,
+        a.platform,
+        a.version
+            .as_deref()
+            .map(|v| format!(" {v}"))
+            .unwrap_or_default(),
+        a.bundle_id
+            .as_deref()
+            .map(|b| format!(", {b}"))
+            .unwrap_or_default()
+    );
+    println!(
+        "Score {}/100 (grade {}): {} high, {} medium, {} low, {} info, {} passed\n",
+        r.summary.score,
+        r.summary.grade,
+        r.summary.high,
+        r.summary.medium,
+        r.summary.low,
+        r.summary.info,
+        r.summary.passed
+    );
+    if let Some(p) = p {
+        println!(
+            "Policy \"{}\": {}",
+            p.policy,
+            if p.passed { "PASSED" } else { "FAILED" }
+        );
+        for x in &p.reasons {
+            println!("  ✗ {x}");
+        }
+        println!();
+    }
+    for x in r.findings.iter().filter(|x| x.severity != "pass") {
+        let mark = match x.severity.as_str() {
+            "high" => "■ HIGH  ",
+            "medium" => "■ MEDIUM",
+            "low" => "■ LOW   ",
+            _ => "· info  ",
+        };
+        println!("{mark} {} [{}] {}", x.title, x.masvs, x.id);
+        println!("           {}", x.detail);
+        for e in x.evidence.iter().take(6) {
+            println!("           - {e}");
+        }
+        if x.evidence.len() > 6 {
+            println!("           … {} more", x.evidence.len() - 6);
+        }
+        if !x.fix.is_empty() {
+            println!("           Fix: {}", x.fix);
+        }
+    }
+    let passed: Vec<&str> = r
+        .findings
+        .iter()
+        .filter(|x| x.severity == "pass")
+        .map(|x| x.title.as_str())
+        .collect();
+    if !passed.is_empty() {
+        println!("\n✓ Passed: {}", passed.join("; "));
+    }
+    if let Some(pm) = &r.privacy_manifest {
+        println!(
+            "\nPrivacy manifest: {} file(s); code uses {} required-reason categor{}, {} undeclared{}",
+            pm.files.len(),
+            pm.used.len(),
+            if pm.used.len() == 1 { "y" } else { "ies" },
+            pm.missing.len(),
+            if pm.missing.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " ({})",
+                    pm.missing
+                        .iter()
+                        .map(|m| m.trim_start_matches("NSPrivacyAccessedAPICategory"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        );
+    }
+    println!("\nComponents ({}):", r.components.len());
+    for c in r.components.iter().take(40) {
+        println!(
+            "  {}{} {} [{}]{}",
+            if c.tracking { "⚑ " } else { "  " },
+            c.name,
+            c.version.as_deref().unwrap_or(""),
+            c.kind,
+            c.purpose
+                .as_deref()
+                .map(|p| format!(" — {p}"))
+                .unwrap_or_default()
+        );
+    }
+    if !r.endpoints.is_empty() {
+        println!(
+            "\nEndpoints ({}): {}{}",
+            r.endpoints.len(),
+            r.endpoints
+                .iter()
+                .take(25)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+            if r.endpoints.len() > 25 { ", …" } else { "" }
+        );
+    }
+    println!(
+        "\nInput SHA-256 {}  ·  report SHA-256 {}  ·  {} {} rules {}  ·  {}",
+        r.meta.input_sha256,
+        r.meta.report_sha256,
+        r.meta.tool,
+        r.meta.tool_version,
+        r.meta.rules,
+        r.meta.generated
+    );
+    for n in &r.notes {
+        println!("note: {n}");
+    }
+    println!(
+        "\nExport: drishti vet <app> --out DIR  (report.json, report.md, sbom.cdx.json)  ·  drishti sbom <app>"
+    );
+}
+
+fn print_attention(r: &serde_json::Value, only: Option<&str>, limit: usize) {
+    use serde_json::Value;
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let v = &r["verdict"];
+    let badge = match v["level"].as_str() {
+        Some("high") => "■■■",
+        Some("some") => "■■□",
+        Some("low") => "■□□",
+        _ => "□□□",
+    };
+    println!("{badge} {}\n    {}", s(&v["title"]), s(&v["summary"]));
+    for p in v["points"].as_array().into_iter().flatten() {
+        println!("    · {}", s(p));
+    }
+    println!();
+    let files = r["files"].as_array().cloned().unwrap_or_default();
+    for g in r["groups"].as_array().into_iter().flatten() {
+        let mechs: Vec<&Value> = g["mechanics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| {
+                only.is_none_or(|o| {
+                    let o = o.to_lowercase();
+                    s(&m["id"]).contains(&o) || s(&m["title"]).to_lowercase().contains(&o)
+                })
+            })
+            .collect();
+        if mechs.is_empty() {
+            continue;
+        }
+        println!("== {} — {}", s(&g["title"]), s(&g["blurb"]));
+        for m in mechs {
+            let n = m["count"].as_u64().unwrap_or(0);
+            println!(
+                "\n  {} — {} ({n} place{}{})",
+                s(&m["title"]),
+                s(&m["confidence"]),
+                if n == 1 { "" } else { "s" },
+                if m["common"] == true {
+                    ", common in most apps"
+                } else {
+                    ""
+                }
+            );
+            println!("    What: {}", s(&m["what"]));
+            println!("    Why:  {}", s(&m["why"]));
+            for e in m["evidence"].as_array().into_iter().flatten().take(limit) {
+                let kind = s(&e["kind"]).replace('_', " ");
+                let mut line = format!("      - [{kind}] ");
+                if let Some(o) = e["owner"].as_str() {
+                    line.push_str(o);
+                    line.push(if e["kind"] == "java_string" { ' ' } else { '.' });
+                }
+                if e["kind"] == "java_string" {
+                    line = format!(
+                        "      - [string] \"{}\" used in {}.{}",
+                        s(&e["name"]),
+                        s(&e["owner"]),
+                        s(&e["method"])
+                    );
+                } else {
+                    line.push_str(&s(&e["name"]));
+                }
+                if let Some(a) = e["addr"].as_u64() {
+                    line.push_str(&format!("  @ {a:#x}"));
+                }
+                if let Some(t) = e["ty"].as_str() {
+                    line.push_str(&format!("  : {t}"));
+                }
+                if let Some(ms) = e["measures"].as_str() {
+                    line.push_str(&format!("  ({ms})"));
+                }
+                match e["uses"].as_u64() {
+                    Some(0) => line.push_str("  [no direct use in code]"),
+                    Some(1) => line.push_str("  [used in 1 place]"),
+                    Some(n) => line.push_str(&format!("  [used in {n} places]")),
+                    None => {}
+                }
+                if let Some(l) = e["lib"].as_str() {
+                    line.push_str(&format!("  via {l}"));
+                } else if let Some(f) = e["file"].as_u64().and_then(|i| files.get(i as usize))
+                    && e["file"].as_u64() != Some(0)
+                {
+                    line.push_str(&format!("  in {}", s(&f["path"])));
+                }
+                if e["weak"] == true {
+                    line.push_str("  (ambiguous word, counted for its context)");
+                }
+                println!("{line}");
+            }
+            if let Some(f) = m["filtered"].as_u64().filter(|&f| f > 0) {
+                let ex: Vec<String> = m["filtered_examples"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(s)
+                    .collect();
+                println!(
+                    "      ({f} look-alike name{} in the app's own code not counted, e.g. {})",
+                    if f == 1 { "" } else { "s" },
+                    ex.join(", ")
+                );
+            }
+        }
+        println!();
+    }
+    let weak: Vec<&Value> = r["weak"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            only.is_none_or(|o| {
+                let o = o.to_lowercase();
+                s(&m["id"]).contains(&o) || s(&m["title"]).to_lowercase().contains(&o)
+            })
+        })
+        .collect();
+    if !weak.is_empty() {
+        println!("== Weak hints — too little evidence to count");
+        for m in weak {
+            let names: Vec<String> = m["evidence"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(4)
+                .map(|e| s(&e["name"]))
+                .collect();
+            println!("  {}: {}", s(&m["title"]), names.join(", "));
+        }
+        println!();
+    }
+    let libs = r["libraries"].as_array().cloned().unwrap_or_default();
+    if !libs.is_empty() {
+        println!("== Libraries inside the app");
+        for l in &libs {
+            let role = if l["engagement"] == true {
+                "built for engagement — counted"
+            } else {
+                "not about engagement"
+            };
+            let mut line = format!("  {} — {} [{role}]", s(&l["name"]), s(&l["purpose"]));
+            if let Some(n) = l["ignored"].as_u64().filter(|&n| n > 0) {
+                let ex: Vec<String> = l["examples"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(3)
+                    .map(|e| format!("{} (looked like {})", s(&e[0]), s(&e[1]).to_lowercase()))
+                    .collect();
+                line.push_str(&format!(
+                    "\n      {n} look-alike name{} set aside, e.g. {}",
+                    if n == 1 { "" } else { "s" },
+                    ex.join("; ")
+                ));
+            }
+            println!("{line}");
+        }
+        println!();
+    }
+    for f in &files {
+        if let Some(n) = f["note"].as_str() {
+            println!("note: {}: {n}", s(&f["path"]));
+        }
+    }
+    for n in r["notes"].as_array().into_iter().flatten() {
+        println!("note: {}", s(n));
+    }
+    println!(
+        "\nExplain a method: drishti explain <path> <address>   (Android: --java CLASS.METHOD)\nWho uses it:      drishti uses <path> Class.member   (e.g. Class._ivar, -[Class sel], com.x.Class.field)"
+    );
+}
+
+fn print_uses(v: &serde_json::Value) {
+    let s = |x: &serde_json::Value| x.as_str().unwrap_or("").to_string();
+    if let Some(e) = v.get("error") {
+        println!("{}", s(e));
+        return;
+    }
+    println!("{}", s(&v["target"]["label"]));
+    if let Some(t) = v["target"]["type"].as_str() {
+        println!("type {t}");
+    }
+    println!("{}\n", s(&v["summary"]));
+    for u in v["users"].as_array().into_iter().flatten() {
+        let access: Vec<String> = u["access"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(s)
+            .collect();
+        let name = u["name"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("sub_{}", s(&u["addr"]).trim_start_matches("0x")));
+        let addr = u["addr"]
+            .as_str()
+            .map(|a| format!("  @ {a}"))
+            .unwrap_or_default();
+        println!(
+            "■ {name}{addr}  [{}]",
+            if access.is_empty() {
+                "uses".to_string()
+            } else {
+                access.join(", ")
+            }
+        );
+        if let Some(p) = u["parent"].as_str() {
+            println!("    ({p})");
+        }
+        for l in u["lines"].as_array().into_iter().flatten() {
+            let when = l["when"]
+                .as_str()
+                .map(|w| format!("{w}: "))
+                .unwrap_or_default();
+            println!("    {:<6} {when}{}", s(&l["access"]), s(&l["code"]));
+        }
+    }
+    for n in v["notes"].as_array().into_iter().flatten() {
+        println!("\nnote: {}", s(n));
+    }
+}
+
+fn print_explanation(e: &drishti_disasm::explain::Explanation, native: bool) {
+    if let Some(n) = &e.name {
+        println!("{n}");
+    }
+    if native {
+        println!("{:#x} · {} instructions\n", e.entry, e.instructions);
+    }
+    println!("{}\n", e.one_line);
+    println!("Step by step:");
+    for s in &e.summary {
+        println!("  • {s}");
+    }
+    let list = |t: &str, v: &[String]| {
+        if !v.is_empty() {
+            println!("\n{t}: {}", v.join(", "));
+        }
+    };
+    list("Reads", &e.reads);
+    list("Changes", &e.writes);
+    list("Numbers used", &e.numbers);
+    list("Text used", &e.strings);
+    if !e.steps.is_empty() {
+        println!("\nWalk-through:");
+        let mut cur: Option<&str> = None;
+        for s in &e.steps {
+            let w = s.when.as_deref();
+            if w != cur {
+                if let Some(w) = w {
+                    println!("  ── {w}:");
+                }
+                cur = w;
+            }
+            let ind = if w.is_some() { "   " } else { "" };
+            if native {
+                println!(
+                    "  {ind}{:#x}  {:8} {}",
+                    s.addr,
+                    s.kind,
+                    s.code
+                        .replace("&OBJC_CLASS_$_", "")
+                        .replace("OBJC_CLASS_$_", "")
+                );
+            } else {
+                println!("  {ind}line {:<5} {:8} {}", s.addr, s.kind, s.code);
+            }
+        }
+    }
+    for n in &e.notes {
+        println!("\nnote: {n}");
+    }
 }

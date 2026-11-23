@@ -9,6 +9,7 @@ license = "GPL-2.0-only"
 [dependencies]
 drishti-ir = { path = "../drishti-ir" }
 unicorn-engine = "2.1.5"
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder"] }
 
 [dev-dependencies]
 proptest = "1"

@@ -170,7 +170,21 @@ pub(crate) fn load(img: &mut Image, dotnet: bool) -> Result<(), LoadError> {
     img.libraries = pe.libraries.iter().map(|s| s.to_string()).collect();
 
     // .pdata: every non-leaf function on x64/ARM64 has an entry.
-    if let Some(ex) = &pe.exception_data {
+    // goblin maps the exception directory without checking that it fits in
+    // the file, and `functions()` then slices past the end (fuzz-found).
+    let exception_in_bounds = pe.header.optional_header.is_some_and(|oh| {
+        oh.data_directories.get_exception_table().is_some_and(|dd| {
+            goblin::pe::utils::find_offset(
+                dd.virtual_address as usize,
+                &pe.sections,
+                oh.windows_fields.file_alignment,
+                &goblin::pe::options::ParseOptions::default(),
+            )
+            .and_then(|o| o.checked_add(dd.size as usize))
+            .is_some_and(|end| end <= bytes.len())
+        })
+    });
+    if let Some(ex) = pe.exception_data.as_ref().filter(|_| exception_in_bounds) {
         if arch == Arch::Aarch64 {
             // 8-byte entries: start + packed unwind data (with the function
             // length) or an RVA of full .xdata whose header holds the length.

@@ -134,6 +134,10 @@ fn mcp_stdio_round_trip() {
         "search_bytes",
         "rename",
         "comment",
+        "data_inventory",
+        "rules_table",
+        "taint_flows",
+        "ssa_form",
     ] {
         assert!(names.contains(&want), "missing tool {want}: {names:?}");
     }
@@ -174,6 +178,33 @@ fn mcp_stdio_round_trip() {
     assert!(!err && text.lines().count() >= 4, "{text}");
     let (err, _) = m.tool(8, "xrefs_to", json!({"path": path, "addr": addr}));
     assert!(!err);
+
+    // The data-collection inventory runs and reports in plain words.
+    let (err, text) = m.tool(20, "data_inventory", json!({"path": path}));
+    assert!(!err, "{text}");
+    assert!(text.contains("source(s) reachable in code"), "{text}");
+    assert!(text.contains("Evidence is by name"), "{text}");
+
+    // The rules walker runs and reports in plain words (0 rules is fine on
+    // non-ARM64 hosts; it must not error).
+    let (err, text) = m.tool(21, "rules_table", json!({"path": path}));
+    assert!(!err, "{text}");
+    assert!(text.contains("rule(s) in"), "{text}");
+
+    // Value-flow taint runs and reports in plain words (0 flows is fine).
+    let (err, text) = m.tool(22, "taint_flows", json!({"path": path}));
+    assert!(!err, "{text}");
+    assert!(text.contains("proven flow(s) in"), "{text}");
+    let (err, text) = m.tool(
+        23,
+        "ssa_form",
+        json!({"path": path, "only": "main", "limit": 20}),
+    );
+    assert!(!err, "ssa_form: {text}");
+    assert!(
+        text.contains("verifier problem(s)"),
+        "ssa_form text: {text}"
+    );
 
     // Rename is persisted and visible in later listings.
     let (err, text) = m.tool(

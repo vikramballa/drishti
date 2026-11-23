@@ -1,0 +1,15 @@
+[package]
+name = "drishti-bundle"
+description = "App-bundle shredder: unpack .app/.ipa, enumerate pieces, detect SDKs and capabilities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+drishti-loader = { version = "0.1.0", path = "../drishti-loader" }
+drishti-model = { version = "0.1.0", path = "../drishti-model" }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

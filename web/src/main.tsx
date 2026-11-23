@@ -7,6 +7,7 @@ import { Tour } from './components/Tour';
 import { binary, binaryError, currentJob, go, goAddr, isMobile, loadBinary, mode, route, setMode, toast, View } from './store';
 import { Ask } from './views/Ask';
 import { CallGraph } from './views/CallGraph';
+import { Compare } from './views/Compare';
 import { Checks } from './views/Checks';
 import { WeakSpots } from './views/WeakSpots';
 import { Code } from './views/Code';
@@ -17,29 +18,40 @@ import { Graph } from './views/Graph';
 import { Hex } from './views/Hex';
 import { Home } from './views/Home';
 import { Inside } from './views/Inside';
+import { Attention } from './views/Attention';
+import { Data } from './views/Data';
+import { Rules } from './views/Rules';
 import { Mac } from './views/Mac';
 import { Notes } from './views/Notes';
 import { Overview } from './views/Overview';
 import { Search } from './views/Search';
 import { Settings } from './views/Settings';
 import { Strings, Symbols } from './views/Tables';
+import { Vet } from './views/Vet';
+import { Understand } from './views/Understand';
 import './styles.css';
 
 type NavItem = [View, string, string];
 /** Plain-language pages, shown in both modes. */
 const UNDERSTAND: NavItem[] = [
-  ['overview', 'Summary', 'summary'], ['ask', 'Ask Drishti', 'ask'], ['checks', 'Safety checks', 'checks'], ['weakspots', 'Weak spots', 'checks'], ['details', 'Hidden details', 'details'], ['inside', 'Look inside', 'inside'],
+  ['overview', 'Summary', 'summary'], ['understand', 'App explained', 'app'], ['ask', 'Ask Drishti', 'ask'], ['checks', 'Safety checks', 'checks'], ['weakspots', 'Weak spots', 'checks'], ['vet', 'Security review', 'shield'], ['attention', 'Attention map', 'eye'], ['data', 'Data & sensors', 'tracker'], ['rules', 'Rules & thresholds', 'functions'], ['details', 'Hidden details', 'details'], ['inside', 'Look inside', 'inside'],
 ];
 /** Technical views, Expert mode only. */
 const INVESTIGATE: NavItem[] = [
   ['code', 'Code', 'code'], ['graph', 'Flow graph', 'graph'], ['callgraph', 'Calls', 'calls'], ['functions', 'Functions', 'functions'],
   ['strings', 'Text inside', 'strings'], ['imports', 'Imports', 'imports'], ['exports', 'Exports', 'exports'], ['hex', 'Raw bytes', 'hex'],
-  ['search', 'Search', 'search'], ['diff', 'Compare versions', 'diff'],
+  ['search', 'Search', 'search'], ['diff', 'Compare versions', 'diff'], ['compare', 'Engines compared', 'diff'],
 ];
 /** Views that make sense for files without machine code (PDFs, archives, …). */
 const DATA_VIEWS: View[] = ['hex', 'strings', 'search'];
 /** Formats with something to show under "Look inside". */
 const INSIDE_FORMATS = ['apk', 'dex', 'jar', 'java-class', 'pe-dotnet', 'wasm', 'macho', 'macho-fat', 'asar'];
+/** Apps the review pages (vet, app explained, data & sensors) can read. */
+const APP_FORMATS = ['macho', 'macho-fat', 'ipa', 'apk', 'dex', 'zip'];
+/** Apps the attention map can read (Mac/iPhone, Android and React Native). */
+const ATTENTION_FORMATS = [...APP_FORMATS, 'hermes'];
+/** Formats the rules walker can read (ARM64 machine code). */
+const RULES_FORMATS = ['macho', 'macho-fat'];
 const CODE_VIEWS: View[] = ['code', 'graph', 'callgraph', 'functions'];
 
 function GoTo({ inputRef }: { inputRef: { current: HTMLInputElement | null } }) {
@@ -108,6 +120,11 @@ function Body() {
     case 'weakspots': return <WeakSpots />;
     case 'details': return <Details />;
     case 'inside': return <Inside />;
+    case 'attention': return <Attention />;
+    case 'data': return <Data />;
+    case 'rules': return <Rules />;
+    case 'vet': return <Vet />;
+    case 'understand': return <Understand />;
     case 'functions': return <Functions />;
     case 'code': return <Code key={k} />;
     case 'graph': return <Graph />;
@@ -119,6 +136,7 @@ function Body() {
     case 'notes': return <Notes />;
     case 'search': return <Search />;
     case 'diff': return <Diff />;
+    case 'compare': return <Compare />;
     case 'settings': return <Settings />;
     default: return <Overview />;
   }
@@ -193,7 +211,7 @@ function App() {
   const fmt = b?.file.format ?? '';
   const native = !b || NATIVE.includes(fmt);
   const expert = mode.value === 'expert';
-  const understand = UNDERSTAND.filter(([v]) => (v !== 'inside' || !b || INSIDE_FORMATS.includes(fmt)) && (v !== 'weakspots' || native));
+  const understand = UNDERSTAND.filter(([v]) => (v !== 'inside' || !b || INSIDE_FORMATS.includes(fmt)) && (v !== 'weakspots' || native) && (v !== 'attention' || !b || ATTENTION_FORMATS.includes(fmt)) && ((v !== 'vet' && v !== 'understand' && v !== 'data') || !b || APP_FORMATS.includes(fmt)) && (v !== 'rules' || !b || RULES_FORMATS.includes(fmt)));
   const investigate = expert ? INVESTIGATE.filter(([v]) => native || DATA_VIEWS.includes(v)) : [];
   const link = (v: View) => `#/b/${r.sha}/${v}${r.addr && CODE_VIEWS.includes(v) && CODE_VIEWS.includes(r.view) ? `?a=${r.addr}` : ''}`;
   const fnPanel = inBinary && !mobile && native && expert && (r.view === 'code' || r.view === 'graph' || r.view === 'callgraph');

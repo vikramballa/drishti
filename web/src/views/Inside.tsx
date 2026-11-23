@@ -10,18 +10,23 @@ import { VirtualList } from '../components/VirtualList';
 import { binary, notify, route, toolVersion } from '../store';
 
 const SOURCE_TOOLS = ['jadx', 'ilspy', 'wabt', 'ipsw'];
+// Source/code extensions, so a "code only" filter can hide the image/font/media
+// assets that dominate a packaged app (a big Electron app is mostly assets).
+const CODE_EXT = /\.(jsx?|tsx?|mjs|cjs|json|jsonc|html?|css|scss|sass|less|vue|svelte|wat|java|kt|kts|cs|swift|m|mm|h|hpp|cpp|cc|py|rb|go|rs|php|xml|ya?ml|toml|ini|cfg|conf|txt|md|markdown|sh|bash|gradle|properties|map)$/i;
 
 function Browser({ sha, tool, title, filter: initialFilter }: { sha: string; tool: string; title: string; filter?: (p: string) => boolean }) {
   const list = useAsync(() => api.sourceList(sha, tool), [sha, tool, toolVersion.value]);
   const [q, setQ] = useState('');
+  const [codeOnly, setCodeOnly] = useState(false);
   const dq = useDebounced(q, 150);
   const [path, setPath] = useState<string | null>(null);
   const file = useAsync(() => (path ? api.sourceFile(sha, tool, path) : null), [sha, tool, path]);
   const files = useMemo(() => {
-    const all = (list.data?.files ?? []).filter(([p]) => !initialFilter || initialFilter(p));
+    let all = (list.data?.files ?? []).filter(([p]) => !initialFilter || initialFilter(p));
+    if (codeOnly) all = all.filter(([p]) => CODE_EXT.test(p));
     const ql = dq.toLowerCase();
     return ql ? all.filter(([p]) => p.toLowerCase().includes(ql)) : all;
-  }, [list.data, dq]);
+  }, [list.data, dq, codeOnly]);
   useEffect(() => {
     // Open the most useful file first.
     if (!path && files.length) {
@@ -35,6 +40,7 @@ function Browser({ sha, tool, title, filter: initialFilter }: { sha: string; too
       <div class="br-list">
         <div class="br-tools">
           <input type="search" placeholder={`Search ${list.data ? files.length.toLocaleString() : ''} files…`} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} aria-label={`Search ${title}`} />
+          <label class="br-codeonly small muted" title="Hide images, fonts and other assets — show only source/code files"><input type="checkbox" checked={codeOnly} onChange={(e) => setCodeOnly((e.target as HTMLInputElement).checked)} /> Code only</label>
         </div>
         <VirtualList
           count={files.length}
@@ -58,7 +64,11 @@ function Browser({ sha, tool, title, filter: initialFilter }: { sha: string; too
         {file.data && (
           <>
             <div class="br-path mono small">{file.data.path}{file.data.truncated ? ' (first 2 MB)' : ''}</div>
-            <pre class="codeblock src">{file.data.text}</pre>
+            {file.data.binary
+              ? file.data.dataUrl
+                ? <div class="br-image"><img src={file.data.dataUrl} alt={file.data.path} /></div>
+                : <p class="muted pad">{file.data.kind === 'image' ? 'Image' : file.data.kind === 'font' ? 'Font file' : `Binary file (${file.data.kind ?? 'binary'})`} · {file.data.size < 1024 ? `${file.data.size} B` : `${(file.data.size / 1024).toFixed(0)} KB`} — not viewable as text. This is an asset, not code.</p>
+              : <pre class="codeblock src">{file.data.text}</pre>}
           </>
         )}
       </div>

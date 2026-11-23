@@ -1,17 +1,23 @@
 //! Drishti core disassembler: decoders, function discovery, CFG (spec §7.3).
 #![forbid(unsafe_code)]
 
+pub mod abi;
 pub mod analyze;
 pub mod arch;
 pub mod cache;
 pub mod compare;
+pub mod condeps;
 pub mod diff;
+pub mod explain;
 pub mod insights;
 pub mod lift;
 pub mod nlq;
 pub mod normalize;
+pub mod refscan;
 pub mod render;
+pub mod rules;
 pub mod search;
+pub mod taint;
 pub mod vuln;
 pub mod xrefs;
 

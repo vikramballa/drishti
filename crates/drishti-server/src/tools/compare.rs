@@ -30,7 +30,10 @@ const FNLIST_REV: &str = "2";
 /// fully analyses (above that it imports without analysis, so its function
 /// list would be nearly empty).
 const R2_MAX: u64 = 32 << 20;
-const ENGINES: [&str; 2] = ["ghidra", "radare2"];
+/// angr's CFG build is pure Python and much slower than the native engines;
+/// it only takes part on smaller files.
+const ANG_MAX: u64 = 16 << 20;
+const ENGINES: [&str; 3] = ["ghidra", "radare2", "angr"];
 
 #[derive(Deserialize)]
 pub struct CompareQ {
@@ -74,7 +77,7 @@ pub async fn compare(
                 .filter(|e| list.split(',').any(|x| x.trim() == *e))
                 .collect();
             if w.is_empty() {
-                return Err(bad("engines must be ghidra and/or radare2"));
+                return Err(bad("engines must be a subset of ghidra,radare2,angr"));
             }
             w
         }
@@ -192,10 +195,10 @@ async fn engine_state(
             None,
         );
     }
-    let max = if engine == "ghidra" {
-        FULL_ANALYSIS_MAX
-    } else {
-        R2_MAX
+    let max = match engine {
+        "ghidra" => FULL_ANALYSIS_MAX,
+        "angr" => ANG_MAX,
+        _ => R2_MAX,
     };
     if s.info.size > max {
         return (
@@ -248,6 +251,23 @@ async fn engine_state(
         let t0 = std::time::Instant::now();
         let list = match engine {
             "ghidra" => ghidra_functions(&st2, &bin, &input, &s2).await?,
+            "angr" => {
+                let base = s2.image.as_deref().map(|i| i.image_base).unwrap_or(0);
+                let work = super::tools_dir(&st2)
+                    .join("tmp")
+                    .join(format!("angrslice-{}", crate::util::new_id()));
+                std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+                let slice = fat_slice(&work, &s2)?;
+                let r = super::angr::functions(
+                    &st2,
+                    slice.as_deref().unwrap_or(&input),
+                    base,
+                    Duration::from_secs(600),
+                )
+                .await;
+                let _ = std::fs::remove_dir_all(&work);
+                r?
+            }
             _ => radare2_functions(&st2, &bin, &input, &s2).await?,
         };
         let v = json!({"engine": engine, "version": ver, "duration_ms": t0.elapsed().as_millis() as u64, "list": list});

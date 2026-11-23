@@ -4,20 +4,27 @@
 
 pub mod ai;
 pub mod api;
+pub mod attention;
 pub mod bundle;
 pub mod claims;
+pub mod data;
 pub mod engines;
 pub mod extra;
+pub mod hermes;
 pub mod lookup;
 pub mod mac;
 pub mod net;
 pub mod origin;
 pub mod plain;
+pub mod rules;
 pub mod search;
 pub mod secrets;
 pub mod state;
+pub mod taint;
 pub mod tools;
+pub mod uses;
 pub mod util;
+pub mod vet;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -165,10 +172,35 @@ pub fn router(st: Shared) -> Router {
         )
         .route("/binaries/{sha}/compare", get(tools::compare::compare))
         .route("/binaries/{sha}/source", get(tools::source::browse))
+        .route("/binaries/{sha}/natives", get(tools::source::natives))
         .route("/binaries/{sha}/lookups", get(lookup::list))
         .route("/binaries/{sha}/lookups/{id}", post(lookup::run))
         .route("/binaries/{sha}/trust", get(extra::trust))
         .route("/binaries/{sha}/vulns", get(extra::vulns))
+        .route("/binaries/{sha}/vet", get(vet::get))
+        .route("/binaries/{sha}/vet/policy", post(vet::policy))
+        .route("/binaries/{sha}/vet.md", get(vet::markdown))
+        .route("/binaries/{sha}/sbom.cdx.json", get(vet::sbom))
+        .route("/binaries/{sha}/understand", get(attention::understand))
+        .route(
+            "/binaries/{sha}/understand/classes",
+            get(attention::understand_classes),
+        )
+        .route(
+            "/binaries/{sha}/attention/pseudo",
+            get(attention::pseudo_ep),
+        )
+        .route("/binaries/{sha}/attention", get(attention::get))
+        .route("/binaries/{sha}/data", get(data::get))
+        .route("/binaries/{sha}/rules", get(rules::get))
+        .route("/binaries/{sha}/hermes", get(hermes::get))
+        .route("/binaries/{sha}/taint", get(taint::get))
+        .route(
+            "/binaries/{sha}/attention/explain",
+            get(attention::explain_ep),
+        )
+        .route("/binaries/{sha}/attention/class", get(attention::class_ep))
+        .route("/binaries/{sha}/attention/uses", get(attention::uses_ep))
         .route("/binaries/{sha}/nl-query", post(extra::nl_query))
         .route("/local/startup", get(mac::startup))
         .route("/local/scan-apps", get(mac::scan_apps))
@@ -286,6 +318,114 @@ pub fn run(cfg: Config) -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     rt.block_on(serve(cfg))
+}
+
+/// A small runtime for one-shot CLI tool runs (`drishti classes`, etc.).
+fn cli_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()?)
+}
+
+/// CLI entry: Objective-C / Swift class dump of a Mach-O (via radare2),
+/// blocking. `arch` selects the slice of a universal binary.
+pub fn classes_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    arch: Option<drishti_model::Arch>,
+) -> anyhow::Result<tools::classes::ClassDump> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(tools::classes::dump(&st, input, arch))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: decompile one function at `addr` from a Mach-O (via radare2),
+/// blocking. `arch` selects the slice of a universal binary.
+pub fn decompile_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    arch: Option<drishti_model::Arch>,
+    addr: u64,
+) -> anyhow::Result<String> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(tools::decompile::radare2_path(&st, input, arch, addr))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: decompile an Android/Java app (.apk/.dex/.jar/.class) back to
+/// Java source via JADX, blocking.
+pub fn source_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+) -> anyhow::Result<tools::source::JadxSummary> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(tools::source::jadx_path(&st, input))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: the attention map of an app (blocking).
+pub fn attention_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+) -> anyhow::Result<serde_json::Value> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(attention::scan_path(&st, input))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: the app map — the whole app explained (blocking).
+pub fn understand_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+) -> anyhow::Result<serde_json::Value> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(attention::understand_path(&st, input))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: every function that uses a variable or method (blocking).
+pub fn uses_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    name: &str,
+) -> anyhow::Result<serde_json::Value> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(attention::uses_path(&st, input, name))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: explain what the ARM64 function at `addr` calculates (blocking).
+pub fn explain_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    addr: u64,
+) -> anyhow::Result<drishti_disasm::explain::Explanation> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(attention::explain_path(&st, input, addr))
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// CLI entry: explain a Java method of an Android app (blocking). Returns the
+/// explanation and the method's source.
+pub fn explain_java_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    class: &str,
+    method: &str,
+) -> anyhow::Result<(drishti_disasm::explain::Explanation, String)> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?
+        .block_on(attention::explain_java(&st, input, class, method))
+        .map_err(|e| anyhow::anyhow!(e))
 }
 
 pub async fn serve(cfg: Config) -> anyhow::Result<()> {

@@ -1,0 +1,26 @@
+# Drishti angr engine worker (spec §7.7 / §8).
+#
+# angr is a Python engine: the Drishti server already runs it as a sandboxed
+# subprocess via `DRISHTI_ANGR_PYTHON`. This image packages the same adapter
+# script with its own interpreter so it can run as a self-contained container
+# worker, under the identical hardening flags (docker/run-worker.sh applies
+# them; the entrypoint here is the adapter, not the Rust binary).
+#
+# Build:  docker build -f docker/Dockerfile.angr -t drishti-angr .
+#
+# The adapter speaks:  drishti_angr.py --binary B --base HEX --out F [--list|--addr HEX ...]
+
+FROM python:3.12-slim
+
+RUN useradd --system --uid 10000 --shell /usr/sbin/nologin --create-home worker
+
+# angr pulls native wheels; do not build a venv we cannot reuse.
+RUN pip install --no-cache-dir angr==10.0.7 \
+    && python -c "import angr; print('angr', angr.__version__)"
+
+COPY crates/drishti-server/scripts/drishti_angr.py /opt/drishti/drishti_angr.py
+
+USER worker
+WORKDIR /work
+ENTRYPOINT ["python", "/opt/drishti/drishti_angr.py"]
+CMD ["--help"]

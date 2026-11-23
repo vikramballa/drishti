@@ -569,9 +569,24 @@ pub fn summary(
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_default();
     let Some(img) = img else {
+        // Files with no machine code: name what the file *is* in words rather
+        // than echoing the schema's format id.
+        let what = match fmt.as_str() {
+            "pdf" => "a PDF document",
+            "dex" => "Android app code (DEX)",
+            "apk" => "an Android app package",
+            "jar" | "java-class" => "Java code",
+            "wasm" => "a WebAssembly module",
+            "asar" => "an Electron code archive",
+            "hermes" => "React Native app code (Hermes bytecode)",
+            "ooxml" | "ole" => "an Office document",
+            "zip" => "a ZIP archive",
+            "archive" => "a library archive",
+            other => other,
+        };
         return format!(
-            "{} is a {} file ({} bytes). It contains no native machine code that the core engine analyses; see the contents list below.",
-            info.file_name, fmt, info.size
+            "{} is {} ({} bytes). It contains no native machine code that the core engine analyses; see the contents list below.",
+            info.file_name, what, info.size
         );
     };
     let platform = match serde_json::to_value(info.platform)

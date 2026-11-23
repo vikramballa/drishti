@@ -3,8 +3,8 @@
 Full spec: PROJECT_SPEC.md (read the relevant section before each task).
 Progress: docs/PROGRESS.md · Daily checklist: docs/DAILY_PLAN.md · Next steps: docs/ROADMAP.md · Decisions: docs/DECISIONS.md · Architecture: docs/ARCHITECTURE.md
 
-## Current state (2026-11-15)
-Phases 0–2 done + insights round + ROADMAP milestone A + plain-language round (DECISIONS #29–31) + tools/UX round (DECISIONS #32–43) + advanced search (#44–45) + agent-analysis round (#46–51: Vuln Hunter, NL query, triage, MCP tools, `drishti-ir` B1). Daily plan (docs/DAILY_PLAN.md): Days 1–12 done — v0.1.0 tag, IR shrunk (#52), 12-byte xrefs (#53), AI `<claims>` + checker with badges (#54–55), AArch64 lifter `drishti-ir/src/a64.rs` (#56; Telegram 97.99% lifted), on-demand lifting with a byte-capped cache `drishti-disasm/src/lift.rs` (#57), Unicorn differential tests in test-only `crates/drishti-difftest` (#58), Rust pinned to 1.100 for CI (#59), engine comparison `GET /binaries/{sha}/compare` (#60). Next: Day 14 (Compare tab UI).
+## Current state (2026-11-23)
+Spec phases 0–5 done (Phase 5 completed 2026-11-23: x86-64 + AArch64 lifters, SSA, frames checked against unwind tables, signatures vs DWARF 100%/98%, x86-64 taint on Mach-O/ELF/PE, Code → IR tab; DECISIONS #98–102). Phases 3–4 done except C2 Docker dispatch; Phase 7 partial; Phases 6 (own decompiler) and 8 not started. Daily plan: Days 1–14 done, Day 15 (public release) open. Earlier rounds: DECISIONS #1–97 (insights, tools/UX, attention map, explain engine, app vetting, app explained). Next: Phase 6 — B6 types, B7 `drishti-decompile`.
 
 ## Commands
 - `make check`   fmt + clippy (-D warnings) + web typecheck + all tests + schema freshness
@@ -12,12 +12,25 @@ Phases 0–2 done + insights round + ROADMAP milestone A + plain-language round 
 - `make corpus` / `make bench`  build test binaries / function-detection report
 - `make e2e`     Playwright journey (desktop + phone) against the release binary
 - `make difftest` lifter vs Unicorn (test-only crate, needs cmake; part of `make check`)
-- `drishti lift F [ADDR] [--coverage] [--cache-mb N]` AArch64 → IR, coverage report, cache load test
+- `drishti lift F [ADDR] [--coverage] [--cache-mb N]` AArch64/x86-64 → IR, coverage report, cache load test
+- `drishti frames F [--only S] [--json]` stack frame + signature per function, checked against compact unwind / .eh_frame / .pdata (`drishti-loader/src/unwind.rs`)
+- `drishti taint F` value-level taint (AArch64 + x86-64; AAPCS64 / SysV / Win64)
 - `make fuzz-all` all fuzz targets, FUZZ_SECONDS each (default 3600; needs nightly + cargo-fuzz)
 - `make schema`  regenerate schema/drishti.schema.json
 - `make serve`   run the server + UI on http://127.0.0.1:7878
 - `drishti doc F` PDF provenance + safety, download origin
 - `drishti search F Q -m text|hex|regex|number|insn` advanced search (engine: drishti-disasm/src/search.rs)
+- `drishti app PATH [--json]` shred an app bundle (.app dir or .ipa): identity, main Mach-O, embedded frameworks, .appex extensions, third-party SDKs, capabilities, URL schemes (crate: drishti-bundle; app-shredder Phase A/B, DECISIONS #63)
+- `drishti classes PATH [--filter S] [--methods]` Obj-C/Swift class+method dump via radare2 (names survive stripping; each method has its address) — app-shredder Phase C, DECISIONS #64
+- `drishti decompile PATH ADDR` one function's pseudo-C (radare2 pdc/pdg) — Phase C
+- `drishti source PATH` Android/Java app (.apk/.dex/.jar/.class) → Java via JADX — Phase D
+- `drishti patch PATH --at ADDR --bytes HEX [--sign] --i-own-this` byte-patch a copy + re-sign; gated to own/authorized apps — Phase E, DECISIONS #65
+- `drishti attention PATH [--only S]` attention map: code behind engagement mechanics (feed, autoplay, prefetch, notifications, badges…) and attention measurement (time spent, watch time, impressions) in .app/.ipa/.apk/.dex — verdict + confidence; ambiguous words need content context, library code set aside (`drishti-bundle/src/libs.rs`) — DECISIONS #70, #77
+- `drishti explain PATH ADDR` / `--java CLASS.METHOD` what a function calculates, in plain words, each step with the condition it runs under (symbolic IR walk + control dependence; Java via JADX) — DECISIONS #72, #74
+- `drishti uses PATH NAME` who reads/changes a variable or calls a method (`Class._ivar`, `-[Class sel]`, `0xADDR`, `com.x.Class.member`), with the steps and conditions — DECISIONS #75
+- `drishti understand PATH [-a AREA]` the whole app explained: feature areas, class roles, key functions in plain words, entry points (UI page "App explained") — DECISIONS #79
+- `drishti vet PATH|DIR [--policy P.json] [--out DIR] [--md|--json] [--verify]` security & privacy review mapped to OWASP MASVS v2 (+ privacy manifest, secrets, SBOM, integrity digest; exit 2 = policy failed) — DECISIONS #78, docs/VETTING.md
+- `drishti sbom PATH [-o F]` CycloneDX 1.5 SBOM
 - `drishti mcp`   MCP server on stdio (Claude Code: `claude mcp add drishti -- drishti mcp`)
 - `drishti engines` which optional tools are installed (+ install commands)
 

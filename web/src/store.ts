@@ -3,7 +3,7 @@
 import { signal, computed } from '@preact/signals';
 import { api, BinaryDetail, connectEvents, invalidate, Job, ServerEvent } from './api';
 
-export type View = 'overview' | 'ask' | 'checks' | 'weakspots' | 'details' | 'inside' | 'functions' | 'code' | 'graph' | 'hex' | 'strings' | 'imports' | 'exports' | 'callgraph' | 'notes' | 'settings' | 'search' | 'diff' | 'mac';
+export type View = 'overview' | 'ask' | 'checks' | 'weakspots' | 'vet' | 'understand' | 'attention' | 'data' | 'rules' | 'details' | 'inside' | 'functions' | 'code' | 'graph' | 'hex' | 'strings' | 'imports' | 'exports' | 'callgraph' | 'notes' | 'settings' | 'search' | 'diff' | 'compare' | 'mac';
 export interface Route { sha: string | null; view: View; addr: string | null }
 
 function parse(): Route {

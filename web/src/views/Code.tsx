@@ -1,7 +1,7 @@
 // Disassembly: the current function as an address-ordered listing with
 // labels, branch links, comments and an xref/callee side panel.
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { api, Decompiled, FunctionDetail, Insn } from '../api';
+import { api, Decompiled, FunctionDetail, FunctionIr, Insn } from '../api';
 import { Assistant } from '../components/Assistant';
 import { Icon } from '../components/Icon';
 import { Term } from '../components/Term';
@@ -86,8 +86,8 @@ export function Code() {
   return <FunctionListing f={fn.data} sel={sel} setSel={setSel} showBytes={showBytes} />;
 }
 
-/** C-like code for one function from Ghidra or radare2 (polled while it runs). */
-function Readable({ sha, entry }: { sha: string; entry: string }) {
+/** C-like code for one function from Ghidra, angr or radare2 (polled while it runs). */
+function Readable({ sha, entry, sel, onLine }: { sha: string; entry: string; sel: string | null; onLine: (addr: string) => void }) {
   const [engine, setEngine] = useState<string | undefined>(() => { try { return localStorage.getItem('drishti-decomp') ?? undefined; } catch { return undefined; } });
   const [d, setD] = useState<Decompiled | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -110,7 +110,7 @@ function Readable({ sha, entry }: { sha: string; entry: string }) {
       <div class="readable-head">
         <span class="small muted"><Term k="decompiler">Decompiled</Term> by</span>
         <div class="seg small-seg">
-          {['ghidra', 'radare2'].map((e) => <button class={(d?.engine ?? engine) === e ? 'on' : ''} onClick={() => pick(e)}>{e === 'ghidra' ? 'Ghidra' : 'radare2'}</button>)}
+          {['ghidra', 'angr', 'radare2'].map((e) => <button class={(d?.engine ?? engine) === e ? 'on' : ''} onClick={() => pick(e)}>{e === 'ghidra' ? 'Ghidra' : e === 'angr' ? 'angr' : 'radare2'}</button>)}
         </div>
         {d?.status === 'done' && <span class="small muted">{d.duration_ms != null ? `${(d.duration_ms / 1000).toFixed(1)} s` : ''}{d.quality === 'basic' ? ' · basic output (install r2ghidra for better)' : ''}</span>}
       </div>
@@ -121,8 +121,108 @@ function Readable({ sha, entry }: { sha: string; entry: string }) {
       )}
       {d?.status === 'missing' && <p class="pad small">{d.message} <code>{d.install}</code></p>}
       {d?.status === 'failed' && <p class="pad small bad">{d.message ?? 'Failed'} <button onClick={() => setTick((t) => t + 1)}>Try again</button></p>}
-      {d?.status === 'done' && <pre class="codeblock c-code">{d.code}</pre>}
-      <p class="small muted pad">Names like <span class="mono">iVar1</span> and <span class="mono">local_58</span> are made up by the decompiler; the logic is real.</p>
+      {d?.status === 'done' && d.code && (
+        d.line_map?.length ? (
+          <div class="c-code-lines" role="list">
+            {d.code.split('\n').map((text, i) => {
+              const n = i + 1;
+              const lm = d.line_map?.find((x) => x.line === n);
+              const hit = !!sel && !!lm?.addrs.includes(sel);
+              return (
+                <div
+                  role="listitem"
+                  class={`c-line${hit ? ' sel' : ''}${lm ? ' mapped' : ''}`}
+                  title={lm ? lm.addrs.map((a) => `0x${a}`).join(', ') : undefined}
+                  onClick={() => lm?.addrs[0] && onLine(lm.addrs[0])}
+                >
+                  <span class="c-ln">{n}</span>
+                  <span class="c-txt">{text || ' '}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <pre class="codeblock c-code">{d.code}</pre>
+        )
+      )}
+      <p class="small muted pad">Names like <span class="mono">iVar</span> and <span class="mono">local_</span> are made up by the decompiler; the logic is real.{d?.line_map?.length ? ' Click a line to see the instruction it came from.' : ''}</p>
+    </div>
+  );
+}
+
+const hexOff = (o: number) => (o < 0 ? `-0x${(-o).toString(16)}` : `+0x${o.toString(16)}`);
+
+/** The recovered frame and signature, and whether the unwind table agrees. */
+function FrameSummary({ a }: { a: NonNullable<FunctionIr['abi']> }) {
+  const { frame: fr, signature: sig } = a;
+  const u = fr.unwind;
+  return (
+    <div class="ir-frame small">
+      <span title="Calling convention for this file's architecture and format">{a.abi}</span>
+      <span>
+        takes <b>{sig.params}</b> argument{sig.params === 1 ? '' : 's'}
+        {sig.param_regs.length > 0 && <span class="mono muted"> ({sig.param_regs.join(', ')})</span>}
+        {sig.returns ? ' · returns a value' : ''}
+      </span>
+      <span title="Bytes the prologue moves the stack pointer down by">
+        frame <span class="mono">{fr.size ? `0x${fr.size.toString(16)}` : 'none'}</span>
+        {fr.uses_fp ? ' · frame pointer' : ''}{fr.shrink_wrapped ? ' · prologue shrink-wrapped' : ''}
+      </span>
+      {fr.slots.length > 0 && (
+        <span title="Registers the prologue saves, at their offset from the stack pointer on entry">
+          saves {fr.slots.map((s) => <span class="mono ir-slot">{s.reg}@{hexOff(s.offset)}</span>)}
+        </span>
+      )}
+      {u && (
+        <span class={fr.agrees ? 'ok' : 'warn-t'} title={`What the ${u.source} table says: ${u.saved.map((s) => `${s.reg}@${hexOff(s.offset)}`).join(' ') || 'no saves'}${u.size != null ? `, frame 0x${u.size.toString(16)}` : ''}`}>
+          {fr.agrees ? `✓ matches ${u.source}` : `≠ ${u.source} differs`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Drishti's own IR for one function, grouped under the machine instruction
+ * each op came from. Selection is shared with the instruction listing. */
+function IrView({ sha, f, sel, setSel }: { sha: string; f: FunctionDetail; sel: string | null; setSel: (a: string) => void }) {
+  const ir = useAsync(() => api.ir(sha, f.entry), [sha, f.entry]);
+  const asm = useMemo(() => {
+    const m = new Map<string, Insn>();
+    for (const b of f.blocks) for (const i of b.instructions) m.set(i.addr, i);
+    return m;
+  }, [f]);
+  const groups = useMemo(() => {
+    const out: { addr: string; ops: string[] }[] = [];
+    for (const o of ir.data?.ir ?? []) {
+      const last = out[out.length - 1];
+      if (last && last.addr === o.addr) last.ops.push(o.op);
+      else out.push({ addr: o.addr, ops: [o.op] });
+    }
+    return out;
+  }, [ir.data]);
+  useEffect(() => {
+    if (sel) document.querySelector(`.ir-listing [data-addr="${sel}"]`)?.scrollIntoView({ block: 'center' });
+  }, [groups]);
+  if (ir.error) return <p class="pad small bad">{ir.error}</p>;
+  if (!ir.data) return <div class="skeleton" style={{ margin: '12px', height: '160px' }} />;
+  const d = ir.data;
+  const pct = d.instructions ? Math.round((d.lifted * 1000) / d.instructions) / 10 : 0;
+  return (
+    <div class="ir-listing">
+      <div class="ir-head small muted">
+        <Term k="ir">IR</Term>: {d.ops} operations from {d.instructions} instructions · {pct}% with full meaning
+        {d.lifted < d.instructions ? ' (the rest are kept as INTRINSIC)' : ''}{d.truncated ? ' · truncated' : ''}
+      </div>
+      {d.abi && <FrameSummary a={d.abi} />}
+      {groups.map((g) => {
+        const i = asm.get(g.addr);
+        return (
+          <div class={`ir-grp${g.addr === sel ? ' sel' : ''}`} data-addr={g.addr} onClick={() => setSel(g.addr)}>
+            <div class="ir-asm"><span class="ia">{g.addr.replace(/^0x/, '')}</span>{i ? <><span class="im">{i.mnemonic}</span> <span class="ops">{i.operands}</span></> : null}</div>
+            {g.ops.map((op) => <div class={`ir-op${op.startsWith('INTRINSIC') || op.includes('= INTRINSIC') ? ' ir-intr' : ''}`}>{op}</div>)}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -131,8 +231,12 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
   const sha = route.value.sha!;
   const [panel, setPanel] = useState(!isMobile.value);
   const [explain, setExplain] = useState(false);
-  const [view, setView] = useState<'asm' | 'c'>(() => { try { return (localStorage.getItem('drishti-codeview') as 'asm' | 'c') || 'asm'; } catch { return 'asm'; } });
-  const pickView = (v: 'asm' | 'c') => { setView(v); try { localStorage.setItem('drishti-codeview', v); } catch { /* ignore */ } };
+  type View = 'asm' | 'ir' | 'c';
+  const [view, setView] = useState<View>(() => { try { return (localStorage.getItem('drishti-codeview') as View) || 'asm'; } catch { return 'asm'; } });
+  const pickView = (v: View) => { setView(v); try { localStorage.setItem('drishti-codeview', v); } catch { /* ignore */ } };
+  const arch = binary.value?.file.arch ?? '';
+  const canLift = arch === 'aarch64' || arch === 'x86_64';
+  useEffect(() => { if (view === 'ir' && !canLift) setView('asm'); }, [canLift]);
   const blocks = useMemo(() => [...f.blocks].sort((a, b) => (BigInt(a.start) < BigInt(b.start) ? -1 : 1)), [f]);
   const xrefs = useAsync(() => (sel && sel !== f.entry ? api.xrefsTo(sha, sel) : null), [sha, sel]);
   useEffect(() => {
@@ -144,7 +248,8 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
         <h2 title={f.original_name}>{f.name}</h2>
         <span class="muted">{f.entry} · {f.size} bytes · {f.metrics.block_count} blocks · CC {f.metrics.cyclomatic}{f.is_thunk ? ' · thunk' : ''}{f.noreturn ? ' · noreturn' : ''}</span>
         <div class="seg small-seg" role="tablist" aria-label="Code view">
-          <button role="tab" aria-selected={view === 'asm'} class={view === 'asm' ? 'on' : ''} onClick={() => pickView('asm')}><Term k="disassembly">Instructions</Term></button>
+          <button role="tab" aria-selected={view === 'asm'} class={view === 'asm' ? 'on' : ''} onClick={() => pickView('asm')} title="The program's machine code shown as individual processor instructions.">Instructions</button>
+          {canLift && <button role="tab" aria-selected={view === 'ir'} class={view === 'ir' ? 'on' : ''} onClick={() => pickView('ir')} title="Drishti's own intermediate representation: what each instruction does, spelled out">IR</button>}
           <button role="tab" aria-selected={view === 'c'} class={view === 'c' ? 'on' : ''} onClick={() => pickView('c')}>Readable code</button>
         </div>
         <div class="actions">
@@ -157,7 +262,7 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
         </div>
       </div>
       <div class="code-body">
-        {view === 'c' && <div class="listing c-listing"><Readable sha={sha} entry={f.entry} />{explain && (
+        {view === 'c' && <div class="listing c-listing"><Readable sha={sha} entry={f.entry} sel={sel} onLine={(a) => { pickView('asm'); setSel(a); }} />{explain && (
             <div class="sheet center" onClick={() => setExplain(false)}>
               <div class="ai-sheet" onClick={(e) => e.stopPropagation()}>
                 <Assistant sha={sha} kind="fn" addr={f.entry} fnName={f.name} autoAsk="Explain what this function does in simple words." />
@@ -165,7 +270,8 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
               </div>
             </div>
           )}</div>}
-        <div class="listing" hidden={view === 'c'}>
+        {view === 'ir' && <div class="listing"><IrView sha={sha} f={f} sel={sel} setSel={setSel} /></div>}
+        <div class="listing" hidden={view !== 'asm'}>
           {blocks.map((b) => (
             <div class="blk" key={b.start}>
               <div class="lbl">{b.start === f.entry ? f.name : `loc_${b.start.replace(/^0x/, '')}`}:</div>

@@ -19,6 +19,104 @@ use std::time::Duration;
 
 const MAX_FILES: usize = 60_000;
 const MAX_READ: usize = 2 << 20;
+/// Largest file embedded as an image data URL (keeps responses sane).
+const IMG_EMBED_MAX: usize = 2 << 20;
+
+/// Bytes that are almost certainly not text (NUL, or many control bytes in the
+/// first 8 KB). Used so the browser never renders a PNG/font/binary as mojibake.
+fn looks_binary(data: &[u8]) -> bool {
+    let sample = &data[..data.len().min(8192)];
+    if sample.contains(&0) {
+        return true;
+    }
+    let ctrl = sample
+        .iter()
+        .filter(|&&b| b < 0x09 || (0x0d < b && b < 0x20))
+        .count();
+    ctrl * 10 > sample.len().max(1)
+}
+
+/// MIME type for an image extension, so the UI can render it inline.
+fn image_mime(path: &str) -> Option<&'static str> {
+    Some(
+        match path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "bmp" => "image/bmp",
+            "ico" => "image/x-icon",
+            "avif" => "image/avif",
+            _ => return None,
+        },
+    )
+}
+
+/// A coarse label for a non-image binary, shown in the "not text" placeholder.
+fn binary_kind(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ttf" | "otf" | "woff" | "woff2" | "eot" => "font",
+        "mp4" | "mov" | "webm" | "mkv" | "avi" => "video",
+        "mp3" | "wav" | "ogg" | "flac" | "aac" | "m4a" => "audio",
+        "wasm" | "node" | "dylib" | "so" | "dll" | "jsc" => "compiled binary",
+        "zip" | "gz" | "tar" | "br" | "db" | "bin" | "dat" => "data",
+        _ => "binary",
+    }
+}
+
+/// Minimal standard base64 (no dependency), for image data URLs.
+fn b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(c.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(c.get(2).copied().unwrap_or(0));
+        out.push(T[(n >> 18 & 63) as usize] as char);
+        out.push(T[(n >> 12 & 63) as usize] as char);
+        out.push(if c.len() > 1 {
+            T[(n >> 6 & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Build the JSON for one browsed file: readable text when it is text, an image
+/// data URL when it is a (small enough) image, else a "binary, not text" marker
+/// — never raw bytes decoded as text. `data` is what we hold (possibly capped);
+/// `full_len` is the real file size.
+fn file_json(path: &str, data: &[u8], full_len: usize) -> Value {
+    let truncated = full_len > MAX_READ;
+    if !looks_binary(data) {
+        let shown = &data[..data.len().min(MAX_READ)];
+        return json!({"path": path, "size": full_len, "truncated": truncated,
+                      "text": String::from_utf8_lossy(shown)});
+    }
+    let have_full = data.len() >= full_len;
+    let mut o = json!({"path": path, "size": full_len, "truncated": truncated, "binary": true});
+    match image_mime(path) {
+        Some(mime) if have_full && full_len <= IMG_EMBED_MAX => {
+            o["kind"] = json!("image");
+            o["dataUrl"] = json!(format!("data:{mime};base64,{}", b64(&data[..full_len])));
+        }
+        Some(_) => o["kind"] = json!("image"),
+        None => o["kind"] = json!(binary_kind(path)),
+    }
+    o
+}
 
 fn fresh(dir: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(dir);
@@ -196,6 +294,140 @@ pub async fn jadx(
               "data": {"tree": "jadx", "files": files.len(), "classes": classes, "permissions": perms, "package": package},
               "duration_ms": o.duration_ms}),
     )
+}
+
+/// Java source of one class of an Android/Java app, via JADX's
+/// `--single-class` (much faster than decompiling the whole app; cached per
+/// file and class). `class` is the Java name (`com.example.Feed`).
+pub async fn jadx_class(st: &Shared, input: &Path, class: &str) -> Result<String, String> {
+    if class.is_empty()
+        || class.len() > 400
+        || !class
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '$'))
+    {
+        return Err("invalid class name".into());
+    }
+    let t = super::def("jadx").ok_or("jadx is not a known tool")?;
+    let bin = super::locate(t).ok_or("jadx is not installed (brew install jadx)")?;
+    // The sandbox sees the input through a symlink: it must be absolute.
+    let input = &std::fs::canonicalize(input).map_err(|e| e.to_string())?;
+    let meta = std::fs::metadata(input).map_err(|e| e.to_string())?;
+    let stamp = format!(
+        "{}|{}|{:?}",
+        input.display(),
+        meta.len(),
+        meta.modified().ok()
+    );
+    let key = crate::util::short_hash(stamp.as_bytes());
+    let work = work_dir(st, "jadx-class", &key);
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let out = work.join(format!("{class}.java"));
+    if let Ok(s) = std::fs::read_to_string(&out) {
+        return Ok(s);
+    }
+    let fmt = drishti_loader::detect(&super::read_capped(input, 4096)).format;
+    let fmt = match input.extension().and_then(|e| e.to_str()) {
+        Some("xapk" | "apkm" | "apks") => Format::Zip,
+        _ => fmt,
+    };
+    let inp = input_link(&work, input, fmt);
+    let args: Vec<OsString> = vec![
+        "--single-class".into(),
+        class.into(),
+        "--single-class-output".into(),
+        out.clone().into_os_string(),
+        "--log-level".into(),
+        "error".into(),
+        "-j".into(),
+        "2".into(),
+        inp.into_os_string(),
+    ];
+    let o = run(st, spec(t, &bin, work.clone(), args)).await?;
+    if o.timed_out {
+        return Err("JADX took too long on this app".into());
+    }
+    std::fs::read_to_string(&out).map_err(|_| {
+        format!(
+            "JADX could not decompile {class}: {}",
+            o.stderr.trim().chars().take(300).collect::<String>()
+        )
+    })
+}
+
+/// Android/Java source recovery straight from a file path (no ingested
+/// Session), for `drishti source`. Runs JADX in the sandbox on a `.apk`,
+/// `.dex`, `.jar` or `.class` and reports the Java tree it produced.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct JadxSummary {
+    pub files: usize,
+    pub java_files: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    pub permissions: Vec<String>,
+    /// Where the decompiled source tree lives (for browsing).
+    pub out_dir: String,
+    pub duration_ms: u64,
+}
+
+pub async fn jadx_path(st: &Shared, input: &Path) -> Result<JadxSummary, String> {
+    let t = super::def("jadx").ok_or("jadx is not a known tool")?;
+    let bin = super::locate(t).ok_or("jadx is not installed (brew install jadx)")?;
+    let blob = drishti_loader::open(input).map_err(|e| e.to_string())?;
+    let sha = drishti_loader::util::sha256_hex(blob.as_ref().as_ref());
+    drop(blob);
+    let work = work_dir(st, "jadx", &sha);
+    fresh(&work)?;
+    // Copy the input under its own name so JADX keys on the extension.
+    let name = input
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| OsString::from("input.bin"));
+    let inp = work.join(&name);
+    std::fs::copy(input, &inp).map_err(|e| e.to_string())?;
+    let out = work.join("out");
+    let args = vec![
+        "-d".into(),
+        out.clone().into_os_string(),
+        "--log-level".into(),
+        "error".into(),
+        "-j".into(),
+        "2".into(),
+        inp.into_os_string(),
+    ];
+    let o = run(st, spec(t, &bin, work.clone(), args)).await?;
+    if o.timed_out {
+        return Err("JADX took too long on this app".into());
+    }
+    let files = list_tree(&out, &|p| {
+        p.ends_with(".java") || p.ends_with(".kt") || p.ends_with("AndroidManifest.xml")
+    });
+    if files.is_empty() {
+        return Err(format!(
+            "JADX produced no source code: {}",
+            o.stderr.trim().chars().take(300).collect::<String>()
+        ));
+    }
+    let manifest =
+        std::fs::read_to_string(out.join("resources/AndroidManifest.xml")).unwrap_or_default();
+    let perms: Vec<String> = manifest_permissions(&manifest)
+        .iter()
+        .filter_map(|p| p.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let package = manifest
+        .split("package=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .map(str::to_string);
+    let java_files = files.iter().filter(|f| f.0.ends_with(".java")).count();
+    Ok(JadxSummary {
+        files: files.len(),
+        java_files,
+        package,
+        permissions: perms,
+        out_dir: out.display().to_string(),
+        duration_ms: o.duration_ms,
+    })
 }
 
 pub async fn ilspy(
@@ -433,6 +665,37 @@ fn safe_rel(p: &str) -> Option<PathBuf> {
         .then_some(pb)
 }
 
+/// `GET /binaries/{sha}/natives` — the machine code an Android APK ships.
+///
+/// Extracts `lib/<abi>/*.so` safely into the tool work dir; each entry carries
+/// an absolute `file` path so it can be opened with `POST /binaries/open` and
+/// then disassembled/decompiled like any other binary. The archive is
+/// untrusted, so bounds and path checks come from `drishti_bundle::archive`.
+pub async fn natives(
+    State(st): State<Shared>,
+    axum::extract::Path(sha): axum::extract::Path<String>,
+) -> R<Json<Value>> {
+    valid_sha(&sha)?;
+    let s = crate::api::session(&st, &sha).await?;
+    if !matches!(s.info.format, Format::Apk | Format::Zip) {
+        return Err(bad("native libraries are read from an APK or zip"));
+    }
+    let out = work_dir(&st, "natives", &sha);
+    let bytes = s.blob.as_ref().as_ref().to_vec();
+    let out2 = out.clone();
+    let libs = tokio::task::spawn_blocking(move || {
+        drishti_bundle::native::extract_native_libs_from(&bytes, &out2)
+    })
+    .await
+    .map_err(|e| bad(e.to_string()))?
+    .map_err(|e| bad(e.to_string()))?;
+    Ok(Json(json!({
+        "count": libs.len(),
+        "libraries": libs,
+        "dir": out,
+    })))
+}
+
 /// `GET /binaries/{sha}/source?tool=jadx|ilspy|wabt|ipsw|asar[&path=]`
 /// Without `path`: the file list. With `path`: that file's text.
 pub async fn browse(
@@ -471,10 +734,7 @@ pub async fn browse(
                 return Err(bad("invalid path"));
             }
             let data = super::read_capped(&canon, MAX_READ);
-            Ok(Json(
-                json!({"path": p, "size": meta.len(), "truncated": meta.len() as usize > MAX_READ,
-                            "text": String::from_utf8_lossy(&data)}),
-            ))
+            Ok(Json(file_json(p, &data, meta.len() as usize)))
         }
     }
 }
@@ -500,8 +760,7 @@ async fn asar(st: &Shared, sha: &str, path: Option<&str>) -> R<Json<Value>> {
             Some(p) => {
                 let data = drishti_loader::asar_read(b, &p).ok_or("no such file in the archive (or it is stored outside it)")?;
                 let n = data.len();
-                Ok(json!({"path": p, "size": n, "truncated": n > MAX_READ,
-                          "text": String::from_utf8_lossy(&data[..n.min(MAX_READ)])}))
+                Ok(file_json(&p, &data, n))
             }
         }
     })

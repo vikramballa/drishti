@@ -4,7 +4,9 @@ members = ["crates/*"]
 # Everything except `drishti-difftest`, which links Unicorn (GPL-2.0) for
 # differential tests only: `make difftest`. Never a dependency of the binary.
 default-members = [
+    "crates/drishti-bundle",
     "crates/drishti-cli",
+    "crates/drishti-analysis",
     "crates/drishti-disasm",
     "crates/drishti-ir",
     "crates/drishti-loader",

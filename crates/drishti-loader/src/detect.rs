@@ -1,5 +1,6 @@
 //! Format detection by magic bytes (spec §7.1). Extensions are never trusted.
 
+use crate::util::{be32, le16, le32};
 use drishti_model::Format;
 use std::io::Cursor;
 
@@ -9,19 +10,6 @@ pub struct Detected {
     pub format: Format,
     /// For fat Mach-O: number of slices.
     pub fat_slices: Option<u32>,
-}
-
-fn be32(b: &[u8], o: usize) -> Option<u32> {
-    b.get(o..o.checked_add(4)?)
-        .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
-}
-fn le32(b: &[u8], o: usize) -> Option<u32> {
-    b.get(o..o.checked_add(4)?)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-fn le16(b: &[u8], o: usize) -> Option<u16> {
-    b.get(o..o.checked_add(2)?)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
 }
 
 /// Detect the format of `bytes`. Never panics on any input.
@@ -94,6 +82,9 @@ pub fn detect(bytes: &[u8]) -> Detected {
     }
     if is_asar(bytes) {
         return d(Format::Asar);
+    }
+    if crate::hermes::matches(bytes) {
+        return d(Format::Hermes);
     }
     d(Format::Unknown)
 }
@@ -241,6 +232,17 @@ mod tests {
         let mut b = vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         b.extend_from_slice(br#"{"files":{}}"#);
         assert_eq!(detect(&b).format, Format::Asar);
+    }
+
+    #[test]
+    fn hermes_bytecode() {
+        let mut b = crate::hermes::MAGIC.to_le_bytes().to_vec();
+        b.extend_from_slice(&[0u8; 120]);
+        assert_eq!(detect(&b).format, Format::Hermes);
+        // One byte off: not Hermes.
+        let mut c = b.clone();
+        c[7] = 0x1e;
+        assert_eq!(detect(&c).format, Format::Unknown);
     }
 
     #[test]

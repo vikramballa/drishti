@@ -751,7 +751,7 @@ pub async fn function_ir(
         let img = s.image.as_ref().ok_or_else(|| not_found("no image"))?;
         if !drishti_disasm::lift::supported(img) {
             return Err(bad(format!(
-                "no IR lifter for {:?} yet (AArch64 only)",
+                "no IR lifter for {:?} yet (AArch64 and x86-64 only)",
                 img.arch
             )));
         }
@@ -770,6 +770,30 @@ pub async fn function_ir(
                 .ok_or_else(|| not_found("could not lift"))?;
             (lf, c.used_bytes(), c.cap_bytes())
         };
+        // Calling convention, stack frame (checked against the unwind table)
+        // and integer signature — milestone B5, shown above the IR.
+        let abi = drishti_analysis::abi::analyze_abi(img, a, f.entry).map(|(abi, fr, sig)| {
+            json!({
+                "abi": abi.name(),
+                "frame": {
+                    "size": fr.size,
+                    "uses_fp": fr.uses_fp,
+                    "shrink_wrapped": fr.shrink_wrapped,
+                    "slots": fr.slots.iter().map(|(r, o)| json!({"reg": r, "offset": o})).collect::<Vec<_>>(),
+                    "unwind": fr.unwind.as_ref().map(|u| json!({
+                        "source": u.source.name(),
+                        "size": u.size,
+                        "saved": u.saved.iter().map(|(r, o)| json!({"reg": r, "offset": o})).collect::<Vec<_>>(),
+                    })),
+                    "agrees": fr.agrees,
+                },
+                "signature": {
+                    "params": sig.params,
+                    "param_regs": sig.param_regs,
+                    "returns": sig.returns,
+                },
+            })
+        });
         const MAX_OPS: usize = 20_000;
         let ir: Vec<Value> = lf
             .insns
@@ -784,6 +808,7 @@ pub async fn function_ir(
             "ops": lf.insns.len(),
             "truncated": lf.insns.len() > MAX_OPS,
             "ir": ir,
+            "abi": abi,
             "cache": {"used_bytes": used, "cap_bytes": cap},
         }))
     })

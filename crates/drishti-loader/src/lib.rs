@@ -9,14 +9,18 @@
 
 mod blob;
 pub mod detect;
+pub mod dex;
 mod ehframe;
 mod elf;
+pub mod hermes;
 pub mod image;
 pub mod insights;
 mod macho;
+pub mod objc;
 pub mod pdf;
 mod pe;
 pub mod triage;
+pub mod unwind;
 pub mod util;
 
 pub use blob::Blob;
@@ -132,6 +136,8 @@ pub fn load_image(blob: Arc<Blob>, want: Option<Arch>) -> Result<Image, LoadErro
         stubs: Default::default(),
         is_stripped: false,
         compiler_hints: Vec::new(),
+        encrypted: false,
+        encrypted_range: None,
         warnings: Vec::new(),
     };
     match format {
@@ -164,6 +170,7 @@ pub fn file_info(blob: &Blob, file_name: &str, image: Option<&Image>) -> FileInf
         entry_point: None,
         is_stripped: None,
         is_packed_suspected: None,
+        encrypted: false,
         entropy: util::entropy(bytes),
         compiler_hints: Vec::new(),
         libraries: Vec::new(),
@@ -186,6 +193,12 @@ pub fn file_info(blob: &Blob, file_name: &str, image: Option<&Image>) -> FileInf
         Format::Asar => {
             fi.platform = Platform::Web;
             fi.compiler_hints.push("electron".into());
+        }
+        Format::Hermes => {
+            // React Native's JavaScript bundle: no CPU architecture, but the
+            // toolchain is worth naming.
+            fi.compiler_hints.push("hermes".into());
+            fi.compiler_hints.push("react-native".into());
         }
         _ => {}
     }
@@ -223,6 +236,7 @@ pub fn file_info(blob: &Blob, file_name: &str, image: Option<&Image>) -> FileInf
         fi.entry_point = img.entry.map(drishti_model::Addr);
         fi.is_stripped = Some(img.is_stripped);
         fi.is_packed_suspected = Some(triage::packed_suspected(img));
+        fi.encrypted = img.encrypted;
         fi.compiler_hints = img.compiler_hints.clone();
         fi.libraries = img.libraries.clone();
     }

@@ -470,11 +470,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "drishti-analysis"
+version = "0.1.0"
+dependencies = [
+ "drishti-disasm",
+ "drishti-ir",
+ "drishti-loader",
+ "drishti-model",
+ "serde",
+]
+
+[[package]]
+name = "drishti-bundle"
+version = "0.1.0"
+dependencies = [
+ "drishti-loader",
+ "drishti-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "drishti-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "drishti-analysis",
+ "drishti-bundle",
  "drishti-disasm",
  "drishti-ir",
  "drishti-loader",
@@ -488,6 +513,7 @@ name = "drishti-difftest"
 version = "0.1.0"
 dependencies = [
  "drishti-ir",
+ "iced-x86",
  "proptest",
  "unicorn-engine",
 ]
@@ -511,6 +537,7 @@ dependencies = [
 name = "drishti-ir"
 version = "0.1.0"
 dependencies = [
+ "iced-x86",
  "serde",
  "serde_json",
 ]
@@ -549,6 +576,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "drishti-analysis",
+ "drishti-bundle",
  "drishti-disasm",
  "drishti-loader",
  "drishti-model",
@@ -563,7 +592,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",

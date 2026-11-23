@@ -1,0 +1,41 @@
+# Drishti Ghidra engine worker (spec §7.7 / §8).
+#
+# Extends the hardened core worker image with a JDK and Ghidra, so the same
+# `drishti` binary can drive headless Ghidra *inside* the container. The binary
+# finds Ghidra through GHIDRA_INSTALL_DIR and Java through JAVA_HOME, both set
+# below. The Drishti Ghidra scripts are embedded in the binary (rust-embed) and
+# written into the data dir at run time, so nothing needs copying here.
+#
+# Build:  docker build -f docker/Dockerfile.ghidra -t drishti-ghidra .
+#
+# Run:    docker/run-worker.sh INPUT OUTPUT   (with DRISHTI_WORKER_IMAGE=drishti-ghidra
+#         and a writable data dir; Ghidra needs somewhere to put its project).
+
+FROM drishti-worker AS runtime
+USER root
+
+ARG GHIDRA_VERSION=12.2
+ARG GHIDRA_ZIP=ghidra_12.2_PUBLIC_20261016.zip
+ARG GHIDRA_URL=https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/${GHIDRA_ZIP}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-25-jdk-headless unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL "$GHIDRA_URL" -o /tmp/ghidra.zip \
+    && unzip -q /tmp/ghidra.zip -d /opt \
+    && mv /opt/ghidra_${GHIDRA_VERSION}_PUBLIC /opt/ghidra \
+    && rm /tmp/ghidra.zip \
+    && chmod +x /opt/ghidra/support/analyzeHeadless
+
+ENV GHIDRA_INSTALL_DIR=/opt/ghidra
+# JAVA_HOME must be the real JDK path (Ghidra parses <JAVA_HOME>/release) and
+# Ghidra 12 needs JDK 25+. Debian names the directory with the target arch.
+ARG TARGETARCH
+ENV JAVA_HOME=/usr/lib/jvm/java-25-openjdk-${TARGETARCH}
+RUN test -x "$JAVA_HOME/bin/java" || (echo "no JDK at $JAVA_HOME" >&2; exit 1)
+
+USER worker
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/drishti"]
+CMD ["engines"]

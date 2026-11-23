@@ -87,7 +87,8 @@ pub(crate) fn load(img: &mut Image) -> Result<(), LoadError> {
             let base = if sh.sh_addr != 0 {
                 sh.sh_addr
             } else {
-                cursor.div_ceil(align) * align
+                // Hostile alignments must not overflow (fuzz-found).
+                cursor.div_ceil(align).saturating_mul(align)
             };
             sec_base[i] = if is_rel { base } else { 0 };
             let file_size = if sh.sh_type == section_header::SHT_NOBITS {

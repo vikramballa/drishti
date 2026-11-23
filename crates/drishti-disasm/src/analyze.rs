@@ -9,7 +9,7 @@
 //! CFGs are rebuilt on demand (`Analysis::cfg`) — deterministic and fast —
 //! so a 200 MB binary does not need gigabytes of resident block tables.
 
-use crate::arch::{A64Op, Decoded, Flow, decode_a64, decode_x86};
+use crate::arch::{A64Op, Decoded, Flow, decode_a64, decode_x86, sext, x86_bits};
 use crate::xrefs::{XrefTable, Xrefs};
 use drishti_loader::Image;
 use drishti_model::{Arch, EdgeKind, NameSource, SymbolKind, XrefKind};
@@ -1042,12 +1042,6 @@ impl A64Jt {
     }
 }
 
-#[inline]
-fn sext(v: u64, bits: u32) -> i64 {
-    let s = 64 - bits;
-    ((v << s) as i64) >> s
-}
-
 /// Track AArch64 address formation. Returns a data address formed by this
 /// instruction (ADD from a known page, or a load/store through one).
 fn a64_track(
@@ -1147,7 +1141,7 @@ fn is_padding(img: &Image, a: u64) -> Option<u64> {
             }
             // Multi-byte NOPs (`nop [rax+rax]`, `xchg ax,ax`, ...).
             let mut ins = iced_x86::Instruction::default();
-            let d = decode_x86(b, a, if img.arch == Arch::X86 { 32 } else { 64 }, &mut ins)?;
+            let d = decode_x86(b, a, x86_bits(img), &mut ins)?;
             (ins.mnemonic() == iced_x86::Mnemonic::Nop).then_some(u64::from(d.len))
         }
         Arch::Aarch64 => {

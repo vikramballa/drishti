@@ -8,6 +8,9 @@ Drishti opens compiled programs and documents and shows what's inside: format, s
 - **Live.** Analysis progress streams over a WebSocket. Files you open in place are watched and re-analysed when they change, for example when you rebuild them.
 - **Explains what it finds.** A plain-English summary, security hardening checks, code-signing and entitlements, detected behaviours with the functions responsible, indicators (URLs, IPs, paths) and crypto constants.
 - **Where did this file come from?** For PDFs it shows the software and device that made the file, the author, dates and time zone, edit history and revisions, who signed it, links, attachments, and risky features such as scripts and auto-run actions. For files opened by path it also shows the website or app they were downloaded from.
+- **What can it learn about you?** A data-collection inventory: every private input an app's code can reach — battery & charging state, screen, motion, clipboard, location, contacts, photos, camera, microphone, the advertising ID, which other apps are installed, network/SIM details — each marked declared (Info.plist key or Android permission) and reachable in code, with the names behind it. A source reachable in code but not declared is the flag.
+- **The knobs behind the behaviour.** The limits and weights an app's own code compares against and scales by — "if watch time is more than 30", "score × 0.4" — in plain words, each tied to the function it lives in.
+- **Proof, not just a hint.** Weak spots now goes past "this could happen": for ARM64 it tracks the actual value from an input call into a dangerous call and names the argument that carries it.
 - **A verdict first.** Every file opens with a green / amber / red verdict and its reasons, then who made it (verified signature or not), what it can access (with the developer's own explanation for each permission), who it talks to, and which analytics, ad or crash-reporting kits it bundles. Simple mode hides the technical views; Expert mode shows everything.
 - **Ask in plain English.** An optional assistant answers questions like "Is this safe?" or "What does this function do?" with links to the facts behind each sentence. It uses a model on your computer (Ollama) by default, or a cloud model (Claude, GPT, Gemini, OpenRouter, Groq) with your own key if you choose to.
 - **Free security tools, safely.** If installed, Drishti runs Ghidra and radare2 (readable C-like code), YARA with thousands of community malware rules, ClamAV, capa, FLOSS, ExifTool (photo GPS, authors), oletools (Office macros), binwalk, JADX (Android/Java), ILSpy (.NET), WABT (WebAssembly) and ipsw (Mac app classes). Each runs in a macOS sandbox with no internet and can only write to its own folder.
@@ -65,6 +68,11 @@ drishti search app "48 8b ?? [2-4] e8" -m hex --scope code
 drishti search app 'https?://[\w.-]+' -m regex
 drishti search app 0x5be0cd19 -m number --endian both
 drishti search app "bl *SecItemCopyMatching" -m insn   # instruction patterns
+drishti data /Applications/Telegram.app     # what it can learn about your device (battery, sensors, …)
+drishti rules /bin/ls                        # the limits and weights its code applies
+drishti taint /bin/ls                        # prove input reaches a dangerous call (ARM64)
+drishti ssa /bin/ls --limit 20               # SSA + dataflow, with a verifier (ARM64)
+drishti hermes Finance.apk --strings          # React Native: the JS bundle's strings, functions, modules
 drishti functions /bin/ls                  # function discovery
 drishti disasm /bin/ls --addr 0x100000960 --count 40
 drishti analyze app --out normalized.json  # full normalized-schema result

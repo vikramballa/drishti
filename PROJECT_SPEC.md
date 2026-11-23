@@ -1004,12 +1004,12 @@ Acceptance:
 ### Phase 3 — Ghidra + angr adapters and comparison (3–4 weeks)
 
 Tasks:
-- [ ] Adapter base + worker contract + Docker images with sandbox settings (Section 8).
-- [ ] Ghidra adapter (PyGhidra headless) with decompilation and `line_map`.
-- [ ] angr adapter with on-demand decompilation.
-- [ ] Scheduler: per-engine concurrency, timeouts, caching by `(sha, engine, version, options)`.
-- [ ] Comparison engine (7.8) + Compare view + disagreement-score sorting.
-- [ ] Decompiler view with line → address sync.
+- [x] Adapter base + worker contract + Docker images with sandbox settings (Section 8) — `docker/`, `make docker-test` (DECISIONS #33, #91, #92).
+- [x] Ghidra adapter (headless, Java script rather than PyGhidra) with decompilation and `line_map` (DECISIONS #35, #88).
+- [x] angr adapter with on-demand decompilation (DECISIONS #87).
+- [x] Scheduler: per-engine concurrency, timeouts, caching by `(sha, engine, version, options)` (DECISIONS #12, #91).
+- [x] Comparison engine (7.8) + Compare view + disagreement-score sorting (DECISIONS #88).
+- [x] Decompiler view with line → address sync (DECISIONS #88–89).
 
 Acceptance:
 - For every corpus binary, Ghidra and angr results are schema-valid or fail with a clear error.
@@ -1019,10 +1019,10 @@ Acceptance:
 ### Phase 4 — More formats: Android, .NET, Java, WASM, firmware, documents (3–4 weeks)
 
 Tasks:
-- [ ] JADX, ILSpy, wabt, binwalk, oletools, YARA adapters.
-- [ ] Container children: APK native libs analysed as child binaries and linked in the UI.
-- [ ] Android view (package tree, manifest permissions/components), .NET/Java class trees, findings view.
-- [ ] Archive safety checks (Section 8.4) with tests (zip bomb, traversal).
+- [x] JADX, ILSpy, wabt, binwalk, oletools, YARA adapters.
+- [x] Container children: APK native libs analysed as child binaries and linked in the UI.
+- [x] Android view (package tree, manifest permissions/components), .NET/Java class trees, findings view.
+- [x] Archive safety checks (Section 8.4) with tests (zip bomb, traversal).
 
 Acceptance:
 - Sample APK: Java sources browsable, permissions listed, native `.so` decompiled by Ghidra.
@@ -1030,12 +1030,12 @@ Acceptance:
 
 ### Phase 5 — Own IR, lifter and data flow (6–8 weeks)
 
-Tasks:
-- [ ] IR definition + `docs/IR.md` + IR interpreter.
-- [ ] x86-64 lifter for the integer subset; `INTRINSIC` fallback.
-- [ ] Unicorn differential tests with `proptest`.
-- [ ] Dominators, loops, SSA, constant/copy propagation, DCE (incl. flags), stack frame analysis, calling conventions.
-- [ ] IR view in the UI (toggle between assembly and IR).
+Tasks (✅ all done 2026-11-23 — see docs/PROGRESS.md):
+- [x] IR definition + `docs/IR.md` + IR interpreter.
+- [x] x86-64 lifter for the integer subset; `INTRINSIC` fallback.
+- [x] Unicorn differential tests with `proptest`.
+- [x] Dominators, loops, SSA, constant/copy propagation, DCE (incl. flags), stack frame analysis, calling conventions.
+- [x] IR view in the UI (toggle between assembly and IR).
 
 Acceptance:
 - Lifter covers ≥ 95% of instructions (by count) in corpus `-O2` binaries; 0 differential-test mismatches.

@@ -6,6 +6,40 @@ use sha2::{Digest, Sha256};
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
+/// Bounds-checked fixed-width reads at byte offset `o`.
+pub(crate) fn be32(b: &[u8], o: usize) -> Option<u32> {
+    b.get(o..o.checked_add(4)?)
+        .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+}
+pub(crate) fn le32(b: &[u8], o: usize) -> Option<u32> {
+    b.get(o..o.checked_add(4)?)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+pub(crate) fn le16(b: &[u8], o: usize) -> Option<u16> {
+    b.get(o..o.checked_add(2)?)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]))
+}
+
+/// Unsigned LEB128 at `*p`, advancing it; `None` when truncated or over-long.
+pub(crate) fn uleb(d: &[u8], p: &mut usize) -> Option<u64> {
+    let mut r = 0u64;
+    let mut s = 0u32;
+    loop {
+        let b = *d.get(*p)?;
+        *p += 1;
+        if s < 64 {
+            r |= u64::from(b & 0x7f) << s;
+        }
+        if b & 0x80 == 0 {
+            return Some(r);
+        }
+        s += 7;
+        if s > 70 {
+            return None;
+        }
+    }
+}
+
 /// Lower-case hex encoding without an extra dependency.
 pub fn hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -172,6 +206,42 @@ pub fn demangle(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Split an identifier into lowercase words (`logImpressionIfNeeded` →
+/// `log impression if needed`).
+pub fn ident_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_ascii_alphanumeric() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            continue;
+        }
+        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).copied();
+        let next = chars.get(i + 1).copied();
+        let boundary = match prev {
+            Some(p) if p.is_ascii_alphanumeric() => {
+                (p.is_ascii_lowercase() && c.is_ascii_uppercase())
+                    || (p.is_ascii_digit() != c.is_ascii_digit())
+                    || (p.is_ascii_uppercase()
+                        && c.is_ascii_uppercase()
+                        && next.is_some_and(|n| n.is_ascii_lowercase()))
+            }
+            _ => false,
+        };
+        if boundary && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        cur.push(c.to_ascii_lowercase());
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 #[cfg(test)]

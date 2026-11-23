@@ -29,6 +29,7 @@ export function describeFile(format: string, platform: string, electron: boolean
     case 'ole': return 'Older Office document';
     case 'wasm': return 'WebAssembly module (code for web pages)';
     case 'asar': return 'Electron app code archive';
+    case 'hermes': return 'React Native app code (Hermes bytecode)';
     case 'zip': return 'Zip archive';
     case 'archive': return 'Library archive';
     case 'firmware': return 'Firmware';
@@ -234,6 +235,38 @@ function AskCard({ kind }: { kind: string }) {
   );
 }
 
+/**
+ * The machine code an Android app ships: `lib/<abi>/*.so`. These are the only
+ * parts of an APK that Drishti can disassemble, so each one is offered as a
+ * button that opens it as its own binary. Only shown for APKs.
+ */
+function Natives({ sha }: { sha: string }) {
+  const n = useAsync(() => api.natives(sha), [sha]);
+  if (n.loading) return <div class="skeleton" style={{ height: '90px' }} />;
+  if (n.error || !n.data || n.data.count === 0) return null;
+  const open = async (file: string) => {
+    try {
+      const r = await api.openPath(file);
+      go({ sha: r.binary_id, view: 'overview', addr: null });
+    } catch (e) { notify((e as Error).message, 'error'); }
+  };
+  return (
+    <section class="card wide">
+      <h3>Native code ({n.data.count.toLocaleString()})</h3>
+      <p class="muted small">Machine code inside the app. Each one opens as its own program, so you can read its functions.</p>
+      <div class="children">
+        {n.data.libraries.map((l) => (
+          <div class="kv">
+            <span class="mono">{l.path}</span>
+            <span class="muted">{l.abi ? `${l.abi} · ` : ''}{l.arch} · {l.format} · {fmtSize(l.size)}</span>
+            <button onClick={() => void open(l.file)}>Open</button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function Overview() {
   const b = binary.value;
   const sha = route.value.sha!;
@@ -264,6 +297,7 @@ export function Overview() {
         <AskCard kind={kind} />
       </div>
       {ins.data?.document && <div class="grid"><DocumentCards doc={ins.data.document} /></div>}
+      {fi.format === 'apk' && <div class="grid"><Natives sha={sha} /></div>}
       <details class="tech" open={mode.value === 'expert'}>
         <summary><Icon name="code" size={16} /> Technical details <span class="muted small">for experts: fingerprints, sections, code behaviours, findings</span></summary>
         <TechDetails ins={ins.data ?? null} />

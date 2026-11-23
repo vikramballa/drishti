@@ -1,13 +1,14 @@
 //! Lifting analysed functions to the Drishti IR (milestone B2, Days 9–10).
 //!
-//! Only AArch64 has a lifter so far (`drishti_ir::a64`). A function is
-//! lifted from the code ranges the analysis recorded for it, one machine
-//! instruction at a time; nothing is lifted until someone asks for a
-//! function, and [`LiftCache`] keeps recent results within a byte budget so
-//! lifting never grows memory without bound.
+//! AArch64 and x86-64 have lifters (`drishti_ir::a64`, `drishti_ir::x64`).
+//! A function is lifted from the code ranges the analysis recorded for it,
+//! one machine instruction at a time; nothing is lifted until someone asks
+//! for a function, and [`LiftCache`] keeps recent results within a byte
+//! budget so lifting never grows memory without bound.
 
 use crate::analyze::{Analysis, Func};
 use drishti_ir::a64::{self, Lifted};
+use drishti_ir::x64;
 use drishti_ir::{Insn, Op};
 use drishti_loader::Image;
 use drishti_model::Arch;
@@ -55,7 +56,29 @@ impl LiftedFn {
 
 /// Whether this image's architecture has a lifter.
 pub fn supported(img: &Image) -> bool {
-    img.arch == Arch::Aarch64
+    matches!(img.arch, Arch::Aarch64 | Arch::X86_64)
+}
+
+/// Decode and lift every instruction of one x86-64 code range, returning
+/// `(machine instructions, fully lifted)`.
+pub fn lift_x64_range(img: &Image, s: u64, e: u64, out: &mut Vec<Insn>) -> (u32, u32) {
+    let (mut machine, mut lifted) = (0u32, 0u32);
+    let len = usize::try_from(e.saturating_sub(s)).unwrap_or(0);
+    let Some(bytes) = img.read(s, len) else {
+        return (0, 0);
+    };
+    let mut dec = iced_x86::Decoder::with_ip(64, bytes, s, iced_x86::DecoderOptions::NONE);
+    while dec.can_decode() {
+        let instr = dec.decode();
+        if instr.is_invalid() {
+            break;
+        }
+        machine += 1;
+        if x64::lift(&instr, instr.ip(), out) == x64::Lifted::Ok {
+            lifted += 1;
+        }
+    }
+    (machine, lifted)
 }
 
 /// Code ranges of `f`, clipped to `max_insns` instructions in total.
@@ -88,11 +111,23 @@ pub fn lift_function(img: &Image, a: &Analysis, entry: u64) -> Option<LiftedFn> 
     let insns = SCRATCH.with(|s| {
         let mut buf = s.borrow_mut();
         buf.clear();
-        for (pc, w) in words(img, f) {
-            machine += 1;
-            if a64::lift(w, pc, &mut buf) == Lifted::Ok {
-                lifted += 1;
+        match img.arch {
+            Arch::Aarch64 => {
+                for (pc, w) in words(img, f) {
+                    machine += 1;
+                    if a64::lift(w, pc, &mut buf) == Lifted::Ok {
+                        lifted += 1;
+                    }
+                }
             }
+            Arch::X86_64 => {
+                for &(s, e) in f.ranges.iter() {
+                    let (m, l) = lift_x64_range(img, s, e, &mut buf);
+                    machine += m;
+                    lifted += l;
+                }
+            }
+            _ => {}
         }
         let out = buf.to_vec();
         buf.clear();
@@ -144,30 +179,75 @@ pub fn coverage(img: &Image, a: &Analysis) -> Option<Coverage> {
     let mut words_by_mn: HashMap<String, u64> = HashMap::new();
     for f in &a.functions {
         cov.functions += 1;
-        for (pc, w) in words(img, f) {
-            scratch.clear();
-            cov.instructions += 1;
-            match a64::lift(w, pc, &mut scratch) {
-                Lifted::Ok => cov.lifted += 1,
-                Lifted::Intrinsic(class) => {
-                    *cov.by_class.entry(class).or_default() += 1;
-                    let ex = cov.samples.entry(class).or_default();
-                    if ex.len() < 3 {
-                        ex.push((pc, w));
+        match img.arch {
+            Arch::Aarch64 => {
+                for (pc, w) in words(img, f) {
+                    scratch.clear();
+                    cov.instructions += 1;
+                    match a64::lift(w, pc, &mut scratch) {
+                        Lifted::Ok => cov.lifted += 1,
+                        Lifted::Intrinsic(class) => {
+                            *cov.by_class.entry(class).or_default() += 1;
+                            let ex = cov.samples.entry(class).or_default();
+                            if ex.len() < 3 {
+                                ex.push((pc, w));
+                            }
+                            let mn = cs
+                                .as_ref()
+                                .and_then(|cs| {
+                                    cs.disasm_count(&w.to_le_bytes(), pc, 1).ok().and_then(|v| {
+                                        v.iter()
+                                            .next()
+                                            .and_then(|i| i.mnemonic().map(str::to_string))
+                                    })
+                                })
+                                .unwrap_or_else(|| format!("{class}?"));
+                            *words_by_mn.entry(mn).or_default() += 1;
+                        }
                     }
-                    let mn = cs
-                        .as_ref()
-                        .and_then(|cs| {
-                            cs.disasm_count(&w.to_le_bytes(), pc, 1).ok().and_then(|v| {
-                                v.iter()
-                                    .next()
-                                    .and_then(|i| i.mnemonic().map(str::to_string))
-                            })
-                        })
-                        .unwrap_or_else(|| format!("{class}?"));
-                    *words_by_mn.entry(mn).or_default() += 1;
                 }
             }
+            Arch::X86_64 => {
+                for &(s, e) in f.ranges.iter() {
+                    let len = usize::try_from(e.saturating_sub(s)).unwrap_or(0);
+                    let Some(bytes) = img.read(s, len) else {
+                        continue;
+                    };
+                    let mut dec =
+                        iced_x86::Decoder::with_ip(64, bytes, s, iced_x86::DecoderOptions::NONE);
+                    while dec.can_decode() {
+                        let instr = dec.decode();
+                        if instr.is_invalid() {
+                            break;
+                        }
+                        scratch.clear();
+                        cov.instructions += 1;
+                        let pc = instr.ip();
+                        let head = bytes
+                            .get(usize::try_from(pc - s).unwrap_or(0)..)
+                            .and_then(|b| b.get(..4))
+                            .map(|b| {
+                                let mut a = [0u8; 4];
+                                a[..b.len()].copy_from_slice(b);
+                                u32::from_le_bytes(a)
+                            })
+                            .unwrap_or(0);
+                        match x64::lift(&instr, pc, &mut scratch) {
+                            x64::Lifted::Ok => cov.lifted += 1,
+                            x64::Lifted::Intrinsic(class) => {
+                                *cov.by_class.entry(class).or_default() += 1;
+                                let ex = cov.samples.entry(class).or_default();
+                                if ex.len() < 3 {
+                                    ex.push((pc, head));
+                                }
+                                let mn = format!("{:?}", instr.mnemonic()).to_lowercase();
+                                *words_by_mn.entry(mn).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     let mut top: Vec<(String, u64)> = words_by_mn.into_iter().collect();
@@ -177,7 +257,7 @@ pub fn coverage(img: &Image, a: &Analysis) -> Option<Coverage> {
     Some(cov)
 }
 
-fn capstone_a64() -> Option<capstone::Capstone> {
+pub(crate) fn capstone_a64() -> Option<capstone::Capstone> {
     use capstone::prelude::*;
     capstone::Capstone::new()
         .arm64()

@@ -83,7 +83,41 @@ export interface ToolInfo {
   install: string; homepage: string; license: string; heavy: boolean; auto: boolean; setup: SetupState | null; java_ok: boolean; extra: Record<string, unknown> | null;
 }
 export interface FileTool { id: string; name: string; what: string; kind: string; installed: boolean; install: string; heavy: boolean; setup: SetupState | null; status: 'idle' | 'queued' | 'running' | 'done' | 'failed'; error: string | null; result: ToolResult | null }
-export interface Decompiled { status: 'done' | 'queued' | 'running' | 'failed' | 'missing'; engine: string; code?: string; name?: string; signature?: string; message?: string | null; install?: string; first_time?: boolean; elapsed_s?: number; duration_ms?: number; quality?: string }
+export interface LineMap { line: number; addrs: Addr[] }
+export interface Decompiled { status: 'done' | 'queued' | 'running' | 'failed' | 'missing' | 'encrypted'; engine: string; code?: string; name?: string; signature?: string; message?: string | null; install?: string; first_time?: boolean; elapsed_s?: number; duration_ms?: number; quality?: string; line_map?: LineMap[] }
+export interface EngineSeen { blocks: number; calls: number; size: number }
+export interface CompareRow { addr: Addr; name: string | null; score: number; found_by: number; boundary_agree: boolean; block_diff: number; call_jaccard: number; engines: Record<string, EngineSeen | null> }
+export interface CompareSummary { functions: number; found_by_all: number; boundaries_agree: number; mean_call_jaccard: number; only: Record<string, number>; high_disagreement: number }
+export interface CompareResult {
+  status: 'running' | 'done' | 'unavailable'; engines: { engine: string; status: string; functions?: number; duration_ms?: number; install?: string; error?: string }[];
+  compared?: string[]; summary?: CompareSummary; total?: number; offset?: number; limit?: number; functions?: CompareRow[]; error?: string;
+}
+export interface NativeLib { path: string; sha256: string; size: number; abi?: string; arch: string; format: string; file: string }
+/** A saved register and its slot, relative to the stack pointer at entry. */
+export interface FrameSlot { reg: string; offset: number }
+/** Lifted IR of one function, with its recovered frame and signature (B5). */
+export interface FunctionIr {
+  entry: Addr;
+  instructions: number;
+  lifted: number;
+  ops: number;
+  truncated: boolean;
+  ir: { addr: Addr; op: string }[];
+  abi: null | {
+    abi: string;
+    frame: {
+      size: number;
+      uses_fp: boolean;
+      shrink_wrapped: boolean;
+      slots: FrameSlot[];
+      unwind: null | { source: string; size: number | null; saved: FrameSlot[] };
+      agrees: boolean | null;
+    };
+    signature: { params: number; param_regs: string[]; returns: boolean };
+  };
+}
+
+export interface NativeLibs { count: number; libraries: NativeLib[]; dir: string }
 export interface LookupService { id: string; name: string; sends: string; what: string; key_set: boolean; key_id: string; result: (ToolResult & Record<string, unknown> & { checked_at?: string }) | null }
 export interface SecretKey { id: string; label: string; env: string; get_url: string; set: boolean; source: 'environment' | 'saved' | 'none'; hint: string | null }
 export interface StartupItem { file: string; label: string | null; when: string; program: string | null; args: string[]; app: string | null; run_at_load: boolean; keep_alive: boolean; disabled: boolean; signer: { kind: string; developer?: string | null; team?: string | null; notarized?: boolean }; level: string; note: string }
@@ -127,6 +161,66 @@ export class ApiError extends Error {
 }
 
 export interface VulnFnRef { entry: Addr; name: string }
+export interface AttentionEvidence {
+  kind: 'class' | 'method' | 'field' | 'string' | 'java_class' | 'java_method' | 'java_field' | 'java_string' | 'sdk';
+  name: string; owner?: string; method?: string; addr?: number; file: number; ty?: string; measures?: string; matched: string; strong?: boolean;
+  /** Ambiguous word, counted because of nearby content words. */
+  weak?: boolean;
+  /** Library it belongs to (only engagement libraries are kept). */
+  lib?: string;
+  /** Instructions in the code that use it; 0 = no direct use found. */
+  uses?: number;
+}
+export interface AttentionFound {
+  id: string; group: string; title: string; what: string; why: string; common: boolean;
+  count: number; score: number; confidence: 'clear' | 'likely' | 'weak'; evidence: AttentionEvidence[];
+  filtered: number; filtered_examples?: string[]; ignored: number;
+}
+export interface AttentionLib { name: string; purpose: string; engagement: boolean; classes: number; counted: number; ignored: number; examples?: [string, string][] }
+export interface AttentionReport {
+  headline: string;
+  verdict: { level: 'high' | 'some' | 'low' | 'none'; title: string; summary: string; points: string[] };
+  groups: { id: string; title: string; blurb: string; mechanics: AttentionFound[] }[];
+  weak: AttentionFound[];
+  libraries: AttentionLib[];
+  topics: { word: string; classes: number }[];
+  own_classes: number; library_classes: number;
+  files: { path: string; kind: string; size: number; note?: string }[];
+  scanned: { classes: number; methods: number; fields: number; strings: number };
+  notes: string[];
+}
+export interface VetFinding { id: string; title: string; severity: 'high' | 'medium' | 'low' | 'info' | 'pass'; masvs: string; detail: string; evidence?: string[]; fix?: string }
+export interface VetComponent { name: string; version?: string; kind: string; id?: string; sha256?: string; evidence: string; purpose?: string; tracking: boolean }
+export interface VetReport {
+  meta: { tool: string; tool_version: string; rules: string; generated: string; input: string; input_sha256: string; input_size: number; report_sha256: string };
+  app: { name: string; platform: string; bundle_id?: string; version?: string; min_os?: string; signer?: string };
+  summary: { score: number; grade: string; high: number; medium: number; low: number; info: number; passed: number };
+  findings: VetFinding[]; components: VetComponent[];
+  privacy_manifest?: { files: string[]; tracking?: boolean; tracking_domains?: string[]; declared: Record<string, string[]>; used: Record<string, string[]>; missing: string[] };
+  permissions: [string, string][]; endpoints: string[]; notes: string[];
+}
+export interface VetPolicy { name?: string; fail_on?: string; min_score?: number; deny_findings?: string[]; waive_findings?: string[]; deny_components?: string[]; deny_tracking_sdks?: boolean; deny_permissions?: string[]; deny_endpoints?: string[] }
+export interface VetPolicyResult { policy: string; passed: boolean; reasons: string[] }
+export interface MapFunc { name: string; plain: string; addr?: number }
+export interface MapClass { name: string; label: string; role: string; file: number; methods: number; fields: number; summary: string; key: MapFunc[]; holds?: string[]; superclass?: string }
+export interface MapArea { id: string; title: string; blurb: string; key: string; classes: number; functions: number; roles: Record<string, number>; top: MapClass[] }
+export interface MapEntry { kind: string; class: string; method?: string; addr?: number; file: number; plain: string }
+export interface AppMap { story: string[]; own_classes: number; own_functions: number; library_classes: number; libraries: [string, string, number][]; areas: MapArea[]; entries: MapEntry[]; notes: string[] }
+export interface MapClassRow { name: string; area: number; area_title?: string; role: string; methods: number; fields: number; file: number }
+export interface ExplainStep { addr: number; kind: string; code: string; plain: string; tags?: string[]; via?: string; when?: string }
+export interface UsesLine { addr: string; kind: string; access: string; code: string; plain: string; when?: string | null; via?: string | null }
+export interface UsesUser {
+  addr?: string; name?: string | null; parent?: string | null; class?: string; method?: string;
+  access: string[]; sites?: string[]; one_line?: string | null; lines?: UsesLine[];
+}
+export interface UsesResult {
+  target: { kind: string; label: string; type?: string | null }; summary: string; functions: number;
+  total_sites?: number; users: UsesUser[]; notes: string[]; error?: string;
+}
+export interface Explanation {
+  entry: number; name?: string; size: number; instructions: number; one_line: string; summary: string[]; steps: ExplainStep[];
+  reads: string[]; writes: string[]; calls: string[]; numbers: string[]; strings: string[]; tags: string[]; notes: string[]; callees?: number[];
+}
 export interface VulnFinding {
   class: string;
   title: string;
@@ -156,6 +250,39 @@ export interface NlResult {
   matches: { entry: Addr; name: string; size: number | null; callers: number; complexity: number }[];
   total: number;
 }
+
+// ---- Data-collection inventory (`/binaries/{sha}/data`) --------------------
+export interface DataEvidence { kind: 'import' | 'selector' | 'class' | 'string' | 'method' | 'permission'; text: string }
+export interface DataSource {
+  id: string; title: string; group: string; what: string; risk: string;
+  can_leave_device: boolean; declared: boolean; requires_declaration: boolean; reachable: boolean;
+  hits: number; evidence: DataEvidence[];
+}
+export interface DataReport {
+  source: string; app: string; platform: string; note: string;
+  sources: DataSource[]; undeclared: string[]; declared_unused: string[]; notes: string[];
+}
+export interface DataResponse { report: DataReport; groups: { id: string; title: string }[] }
+
+// ---- Rules & thresholds (`/binaries/{sha}/rules`) -------------------------
+export interface Rule {
+  kind: 'threshold' | 'weight' | 'ratio' | 'percent' | 'comparison';
+  limit?: string; what: string; when?: string; code: string; func: string; entry: number;
+}
+export interface RulesReport {
+  rules: Rule[]; counts: [string, number][]; functions_scanned: number; functions_skipped: number; truncated: boolean; note: string;
+}
+export interface RulesResponse { report: RulesReport }
+
+// ---- Value-flow taint (`/binaries/{sha}/taint`) ---------------------------
+export interface TaintFlow {
+  func: string; entry: number; source_api: string; source_addr: number; source_func: string;
+  sink_api: string; sink_addr: number; arg: number; note: string;
+}
+export interface TaintReport {
+  flows: TaintFlow[]; functions_scanned: number; functions_with_flow: number; truncated: boolean; note: string;
+}
+export interface TaintResponse { report: TaintReport }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { ...(init?.headers as Record<string, string> | undefined) };
@@ -197,6 +324,7 @@ export const api = {
   analyze: (sha: string) => req<{ job_id: string }>('/jobs', { method: 'POST', body: JSON.stringify({ binary: sha, engines: ['core'] }), headers: { 'content-type': 'application/json' } }),
   functions: (sha: string, filter: string, sort: string, offset = 0, limit = 5000) => get<Page<FnRow>>(`/binaries/${sha}/functions?${q({ filter, sort, offset, limit })}`),
   fn: (sha: string, addr: Addr) => get<FunctionDetail>(`/binaries/${sha}/functions/${addr}`),
+  ir: (sha: string, addr: Addr) => get<FunctionIr>(`/binaries/${sha}/functions/${addr}/ir`),
   disasm: (sha: string, addr: Addr, count = 300) => get<{ addr: Addr; instructions: Insn[]; labels: Record<string, string>; section: string | null; function: { entry: Addr; name: string } | null }>(`/binaries/${sha}/disasm?${q({ addr, count })}`),
   table: (sha: string, which: 'imports' | 'exports' | 'symbols', filter = '', offset = 0, limit = 20000) => get<Page<Sym>>(`/binaries/${sha}/${which}?${q({ filter, offset, limit })}`),
   strings: (sha: string, filter = '', offset = 0, limit = 2000, opts: { enc?: string; min?: number; refs?: boolean } = {}) =>
@@ -210,11 +338,28 @@ export const api = {
   deleteAnnotation: (sha: string, id: string) => req<unknown>(`/binaries/${sha}/annotations/${id}`, { method: 'DELETE' }),
   insights: (sha: string) => get<Insights>(`/binaries/${sha}/insights`),
   vulns: (sha: string) => get<VulnReport>(`/binaries/${sha}/vulns`),
+  attention: (sha: string, refresh = false) => req<{ status: string; seconds?: number; error?: string; report?: AttentionReport }>(`/binaries/${sha}/attention?${q({ refresh: refresh ? 1 : undefined })}`),
+  understand: (sha: string, refresh = false) => req<{ status: string; seconds?: number; error?: string; map?: AppMap; indexed?: number; files?: AttentionReport['files'] }>(`/binaries/${sha}/understand?${q({ refresh: refresh ? 1 : undefined })}`),
+  understandClasses: (sha: string, query: string, area?: number) => get<{ classes: MapClassRow[]; total: number }>(`/binaries/${sha}/understand/classes?${q({ q: query, area, limit: 300 })}`),
+  attentionPseudo: (sha: string, file: number, addr: string) => get<{ addr: string; engine: string; code: string }>(`/binaries/${sha}/attention/pseudo?${q({ file, addr })}`),
+  attentionExplain: (sha: string, o: { file: number; addr?: string; class?: string; method?: string }) =>
+    get<{ kind: 'native' | 'java'; explanation: Explanation; source?: string; in_session?: boolean }>(`/binaries/${sha}/attention/explain?${q(o)}`),
+  attentionUses: (sha: string, file: number, name: string) =>
+    get<UsesResult>(`/binaries/${sha}/attention/uses?${q({ file, name })}`),
+  attentionClass: (sha: string, file: number, name: string) =>
+    get<{ name: string; methods: { name: string; addr?: string }[]; fields: { name: string; kind: string; offset?: number | null; type?: string | null }[] }>(`/binaries/${sha}/attention/class?${q({ file, name })}`),
   nlQuery: (sha: string, question: string) => req<NlResult>(`/binaries/${sha}/nl-query`, { method: 'POST', body: JSON.stringify({ question }), headers: { 'content-type': 'application/json' } }),
   search: (sha: string, o: SearchOpts, offset = 0, limit = 200) => req<SearchResult>(`/binaries/${sha}/search?${q({ ...o, offset, limit })}`),
   searchAll: (o: SearchOpts, limit = 5) => req<SearchAllResult>(`/search?${q({ ...o, limit })}`),
   diff: (sha: string, other: string) => req<DiffResult>(`/binaries/${sha}/diff?${q({ other })}`),
   apps: () => req<{ apps: { name: string; path: string }[] }>('/local/apps'),
+  vet: (sha: string, refresh = false) => req<{ report: VetReport; integrity_ok: boolean; masvs: { id: string; statement: string }[] }>(`/binaries/${sha}/vet?${q({ refresh: refresh ? 1 : undefined })}`),
+  data: (sha: string, refresh = false) => req<DataResponse>(`/binaries/${sha}/data?${q({ refresh: refresh ? 1 : undefined })}`),
+  rules: (sha: string, limit?: number) => req<RulesResponse>(`/binaries/${sha}/rules?${q({ limit })}`),
+  taint: (sha: string, limit?: number) => req<TaintResponse>(`/binaries/${sha}/taint?${q({ limit })}`),
+  vetPolicy: (sha: string, p: VetPolicy) => req<VetPolicyResult>(`/binaries/${sha}/vet/policy`, { method: 'POST', body: JSON.stringify(p), headers: { 'content-type': 'application/json' } }),
+  vetMdUrl: (sha: string) => `${BASE}/binaries/${sha}/vet.md${token() ? `?token=${encodeURIComponent(token()!)}` : ''}`,
+  sbomUrl: (sha: string) => `${BASE}/binaries/${sha}/sbom.cdx.json${token() ? `?token=${encodeURIComponent(token()!)}` : ''}`,
   reportUrl: (sha: string) => `${BASE}/binaries/${sha}/report.md${token() ? `?token=${encodeURIComponent(token()!)}` : ''}`,
   settings: () => req<Record<string, unknown>>('/settings'),
   saveSettings: (v: Record<string, unknown>) => req<unknown>('/settings', { method: 'PUT', body: JSON.stringify(v), headers: { 'content-type': 'application/json' } }),
@@ -230,8 +375,11 @@ export const api = {
   fileTools: (sha: string) => req<{ tools: FileTool[] }>(`/binaries/${sha}/tools`),
   runTool: (sha: string, id: string) => req<{ started: boolean }>(`/binaries/${sha}/tools/${id}`, { method: 'POST' }),
   decompile: (sha: string, addr: Addr, engine?: string) => req<Decompiled>(`/binaries/${sha}/decompile?${q({ addr, engine })}`),
+  compare: (sha: string, o: { sort?: string; offset?: number; limit?: number; only?: string; engines?: string } = {}) =>
+    req<CompareResult>(`/binaries/${sha}/compare?${q(o)}`),
   sourceList: (sha: string, tool: string) => req<{ files: [string, number][]; truncated: boolean }>(`/binaries/${sha}/source?${q({ tool })}`),
-  sourceFile: (sha: string, tool: string, path: string) => req<{ path: string; size: number; truncated: boolean; text: string }>(`/binaries/${sha}/source?${q({ tool, path })}`),
+  sourceFile: (sha: string, tool: string, path: string) => req<{ path: string; size: number; truncated: boolean; text?: string; binary?: boolean; kind?: string; dataUrl?: string }>(`/binaries/${sha}/source?${q({ tool, path })}`),
+  natives: (sha: string) => req<NativeLibs>(`/binaries/${sha}/natives`),
   lookups: (sha: string) => req<{ enabled: boolean; online: boolean; services: LookupService[] }>(`/binaries/${sha}/lookups`),
   runLookup: (sha: string, id: string) => req<ToolResult & Record<string, unknown>>(`/binaries/${sha}/lookups/${id}`, { method: 'POST' }),
   trust: (sha: string) => req<{ available: boolean; signed?: boolean; valid?: boolean | null; error?: string | null; reason?: string }>(`/binaries/${sha}/trust`),

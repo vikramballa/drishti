@@ -1,7 +1,8 @@
 # Drishti task runner (spec §5 allows `make` in place of `just`).
-.PHONY: all web build release check fmt lint test schema schema-check corpus bench serve install e2e fuzz fuzz-all clean difftest
+.PHONY: all web build release check fmt lint test schema schema-check corpus bench serve install e2e fuzz fuzz-all clean difftest docker-worker docker-test
 
 BIN := target/release/drishti
+WORKER_IMAGE := drishti-worker
 
 all: release
 
@@ -66,9 +67,25 @@ fuzz:
 # All fuzz targets for FUZZ_SECONDS each (default 1 h), one after another.
 FUZZ_SECONDS ?= 3600
 fuzz-all:
-	cd fuzz && for t in detect loader disasm pdf; do \
+	cd fuzz && for t in detect loader disasm pdf axml; do \
 		cargo +nightly fuzz run $$t -O -- -max_total_time=$(FUZZ_SECONDS) -rss_limit_mb=4096 -timeout=10 || exit 1; \
 	done
+
+# Hardened engine worker containers (spec §8): build the images and prove they
+# have no network. Needs Docker; skipped with a note when it is not available.
+docker-worker:
+	@if docker info >/dev/null 2>&1; then \
+		docker build -f docker/Dockerfile -t $(WORKER_IMAGE) . ; \
+		docker build -f docker/Dockerfile.angr -t drishti-angr . ; \
+		docker build -f docker/Dockerfile.ghidra -t drishti-ghidra . ; \
+	else echo "docker-worker skipped: Docker is not running"; fi
+
+docker-test: docker-worker
+	@if docker info >/dev/null 2>&1; then \
+		./docker/test-no-network.sh $(WORKER_IMAGE) curl docker/seccomp-strict.json ; \
+		./docker/test-no-network.sh drishti-angr python docker/seccomp-strict.json ; \
+		./docker/test-no-network.sh drishti-ghidra curl docker/seccomp.json ; \
+	else echo "docker-test skipped: Docker is not running"; fi
 
 clean:
 	cargo clean

@@ -144,6 +144,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "drishti-bundle"
+version = "0.1.0"
+dependencies = [
+ "drishti-loader",
+ "drishti-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "drishti-disasm"
 version = "0.1.0"
 dependencies = [
@@ -162,6 +174,7 @@ dependencies = [
 name = "drishti-fuzz"
 version = "0.0.0"
 dependencies = [
+ "drishti-bundle",
  "drishti-disasm",
  "drishti-loader",
  "libfuzzer-sys",
@@ -171,6 +184,7 @@ dependencies = [
 name = "drishti-ir"
 version = "0.1.0"
 dependencies = [
+ "iced-x86",
  "serde",
 ]
 

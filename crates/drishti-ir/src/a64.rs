@@ -67,20 +67,6 @@ pub fn lift(word: u32, pc: u64, out: &mut Vec<Insn>) -> Lifted {
     }
 }
 
-/// Lift a run of little-endian instruction bytes starting at `pc`.
-pub fn lift_bytes(bytes: &[u8], pc: u64) -> (Vec<Insn>, usize, usize) {
-    let mut out = Vec::with_capacity(bytes.len());
-    let (mut ok, mut n) = (0, 0);
-    for (i, w) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-        n += 1;
-        if lift(word, pc.wrapping_add(4 * i as u64), &mut out) == Lifted::Ok {
-            ok += 1;
-        }
-    }
-    (out, ok, n)
-}
-
 /// Coarse class of an instruction the lifter does not model.
 fn class_of(w: u32) -> &'static str {
     let op0 = (w >> 25) & 0xf;

@@ -53,6 +53,26 @@ pub fn new_id() -> String {
     )
 }
 
+/// Lower-case host name of a URL (or bare `host/path`); `None` unless it
+/// looks like a dotted DNS name.
+pub(crate) fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|x| x.1).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host
+        .rsplit('@')
+        .next()?
+        .split(':')
+        .next()?
+        .trim_end_matches('.')
+        .to_lowercase();
+    (host.contains('.')
+        && host.len() <= 253
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+    .then_some(host)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

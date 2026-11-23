@@ -10,6 +10,7 @@
 
 use crate::bundle::{Bundle, Codesign, usage_label};
 use crate::state::Session;
+use crate::util::host_of;
 use drishti_model::Format;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -464,24 +465,6 @@ pub fn cat_label(c: &str) -> &'static str {
         "framework" => "App framework",
         _ => "Other",
     }
-}
-
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://").map(|x| x.1).unwrap_or(url);
-    let host = rest.split(['/', '?', '#']).next()?;
-    let host = host
-        .rsplit('@')
-        .next()?
-        .split(':')
-        .next()?
-        .trim_end_matches('.')
-        .to_lowercase();
-    (host.contains('.')
-        && host.len() <= 253
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
-    .then_some(host)
 }
 
 fn host_matches(host: &str, suffix: &str) -> bool {

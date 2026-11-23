@@ -1,11 +1,35 @@
 # Roadmap — next big steps
 
-Updated 2026-11-12. Status of finished work: [PROGRESS.md](PROGRESS.md). Design choices: [DECISIONS.md](DECISIONS.md).
+Updated 2026-11-23. Status of finished work: [PROGRESS.md](PROGRESS.md). Design choices: [DECISIONS.md](DECISIONS.md).
 Phase numbers refer to `PROJECT_SPEC.md` §10.
 
 The order is deliberate. The machine is a 16 GB Apple Silicon Mac where Docker isn't running. That makes an in-process Rust decompiler the highest-value next feature. Docker-based engines come after it, and AI only becomes useful once there is decompiled code to reason about.
 
 Every milestone keeps the same rules: `make check` stays green, and memory gets measured on the reference apps (Telegram, Electron Framework, Chrome Framework) with no regression beyond 10%. Spec deviations go in DECISIONS.md.
+
+---
+
+## Remaining — authoritative list (2026-11-23)
+
+Phase 5 (own IR / lifter / dataflow) is **done**; Phase 6 (own decompiler) is next. Everything else is later.
+
+**Phase 5 — own IR, lifter and dataflow** (spec §10) — ✅ **complete 2026-11-23**
+- Done: IR + interpreter + `docs/IR.md` (B1); AArch64 lifter (B2, Telegram 97.99%); x86-64 lifter (B2, 97.7% of corpus -O2); differential tests (B3); SSA + const/copy propagation + DCE + verifier (B4); stack frames + calling conventions (B5): IR prologue walk checked against compact unwind / `.eh_frame` / `.pdata` (corpus 100%, Telegram 99.8% agree), signatures vs DWARF **100% arm64 / 98% x86-64**; value-level taint on x86-64 (Mach-O, ELF, PE); **IR view** (Code → IR tab). DECISIONS #98–102.
+
+**Phase 6 — own decompiler** (spec §10)
+- [ ] B6 type recovery v1 + libc / Foundation / Win32 signature DB (first slice: integer arities in `drishti-analysis/src/sigdb.rs`).
+- [ ] B7 `drishti-decompile`: Phoenix-style structuring → C AST → printer with `line_map`.
+- [ ] B8 ObjC/Swift readability (`objc_msgSend` selectors, class names, Swift demangling).
+- [ ] B9 Decompiler tab UI: line ↔ disassembly ↔ CFG sync, IR toggle.
+- [ ] B10 benchmark vs Ghidra/angr → published `bench/report.md`.
+
+**Phase 7+ and beyond** (spec §10)
+- [ ] C2 server dispatch **through** the Docker workers (images + no-network test exist; the server still uses host `sandbox-exec`).
+- [ ] D3 emulation verifier (`drishti-emu`, Unicorn) for `returns_constant`; D4 AI accept/reject panel + cost tracking; D5 MCP `decompile` / `compare_engines` / `emulate` / `verify_claim` + HTTP/SSE transport.
+- [ ] E1 Tauri 2 `.dmg` (notarised); E2 Homebrew tap; E3 Android lite; E4 `.drishti` project export/import; E5 OIDC multi-user server; E6 ARM32/Thumb, RISC-V64, MIPS analysis (display-only today).
+- [ ] F deobfuscation (control-flow flattening, opaque predicates via SMT); type recovery v2 (Retypd/BinSub); FLIRT-like signatures.
+
+Done and out of the way: A1–A7, B1/B3/B4, the x86-64 lifter and the first B5 slice, C3–C7 (Ghidra/radare2/angr, comparison + Compare tab, JADX/ILSpy/wabt/binwalk/oletools/YARA, APK native children + archive safety, Electron asar), D1/D2/D6 with a D2–D4 slice (streaming Q&A, explain, citations), plus the insights / attention / AI-claims work — see PROGRESS.md.
 
 ---
 
@@ -28,10 +52,10 @@ This is the portfolio centrepiece: C-like pseudocode inside Drishti, with no Jav
 | # | Task | Done when |
 |---|---|---|
 | B1 ✅ | `drishti-ir` crate: varnodes (`Reg`/`Mem`/`Const`/`Temp`) and the op set from spec §7.4; `docs/IR.md` | **done 2026-11-12**: IR types, pretty-printer, reference interpreter, 7 tests |
-| B2 | **AArch64 lifter first** (the user's platform), then the x86-64 integer subset; anything else lifts to `INTRINSIC` | ≥ 95% of instructions lifted (by count) on corpus -O2 and on Telegram |
-| B3 | Differential tests: Unicorn (`unicorn-engine` crate) vs the IR interpreter, from random states via `proptest` | 0 mismatches on the covered instruction set |
-| B4 | `drishti-analysis`: dominators (Cooper–Harvey–Kennedy), loops, SSA (Cytron), const/copy propagation, DCE including dead flags | SSA verifier passes on every corpus function |
-| B5 | Stack frames + calling conventions (AAPCS64, SysV AMD64, Win x64); argument/return recovery | Corpus function signatures match DWARF ≥ 80% |
+| B2 ✅ | **AArch64 lifter first** (the user's platform), then the x86-64 integer subset; anything else lifts to `INTRINSIC` | **AArch64 done** 2026-11-15 (`drishti-ir/src/a64.rs`; Telegram 97.99% lifted). **x86-64 core done 2026-11-23** (`drishti-ir/src/x64.rs`, lowered from `iced-x86`): the Unicorn differential suite is green (`crates/drishti-difftest/tests/x64_unicorn.rs`, 0 mismatches over mov extend/add/sub/logic/shift/cmp/setcc/cmov/xchg/push/pop/jcc/sign-extend forms), 97.7% of `netclient-x86_64-O2` instructions lift, `drishti-analysis::Cfg::build` dispatches on arch, and the SSA verifier passes on `netclient-x86_64-{O0,O1,O2,O3,Os}`. Remaining: value-level taint on x86-64 (needs the B5 calling conventions). |
+| B3 ✅ | Differential tests: Unicorn (`unicorn-engine` crate) vs the IR interpreter, from random states via `proptest` | **done 2026-11-15**: test-only `crates/drishti-difftest`, part of `make check` |
+| B4 ✅ | `drishti-analysis`: dominators (Cooper–Harvey–Kennedy), loops, SSA (Cytron), const/copy propagation, DCE | **done 2026-11-22**: verifier passes on 187 corpus functions + a shapes program, 183 φ nodes, 0 complaints; CLI `drishti ssa`, MCP `ssa_form` |
+| B5 ✅ | Stack frames + calling conventions (AAPCS64, SysV AMD64, Win x64); argument/return recovery | **First slice done 2026-11-23** (`drishti-analysis/src/abi.rs`, CLI `drishti frames FILE`): frame size, callee-saved spills and the frame-pointer / link-register saves are recovered for AArch64 and x86-64 (AAPCS64 / System V / Win64 chosen from arch + format), plus the integer signature (leading argument registers read before they are written, with the `xor r,r` zeroing idiom excluded). 7 of the 9 `netclient.c` functions match their source signature on both arches; the two misses are arguments passed straight through to a call without ever being read, which need B6's signature database. Still open: exception/unwind frame recovery, and the “match DWARF ≥ 80%” measurement itself. |
 | B6 | Type recovery v1 + libc / Foundation / Win32 signature database | `strlen(char *)` etc. typed at call sites |
 | B7 | `drishti-decompile`: Phoenix-style structuring → C AST → printer with `line_map` | Output for ≥ 95% of corpus functions at -O0 with no crash |
 | B8 | ObjC/Swift readability: resolve `objc_msgSend` selectors (`__objc_selrefs`), class names, Swift demangling | Telegram pseudocode shows `[NSString stringWithFormat:]`-style calls |
@@ -42,17 +66,17 @@ Memory note: lift and decompile per function, on demand, and cache them in an LR
 
 ## C. External engines and comparison (spec phases 3–4)
 
-Partly done 2026-11-12 as **local sandboxed tools** instead of Docker workers (DECISIONS #33–35): Ghidra and radare2 per-function decompilation (C3, without angr), JADX, ILSpy, WABT, binwalk (scan only), oletools, YARA, ClamAV, capa, FLOSS, ExifTool, ipsw (C5), and the Electron `app.asar` browser (C7). Still open: the comparison engine and Compare tab (C4), container children analysis (C6), angr, Docker images for server mode (C2).
+Partly done 2026-11-12 as **local sandboxed tools** instead of Docker workers (DECISIONS #33–35): Ghidra and radare2 per-function decompilation (C3), JADX, ILSpy, WABT, binwalk (scan only), oletools, YARA, ClamAV, capa, FLOSS, ExifTool, ipsw (C5), and the Electron `app.asar` browser (C7). **C3 and C4 are done** (2026-11-23, DECISIONS #87–91): angr joined as a third engine with on-demand decompilation and a function list; the comparison engine covers Ghidra/radare2/angr; the Compare tab shows the disagreement list and side-by-side pseudocode panes synced by address; Ghidra `line_map` is read from the decompiler's syntax tree; the no-network sandbox guarantee is an integration test. **C5 and C6 are done** (2026-11-23, DECISIONS #93–95): all six adapters are present; APKs are shredded with package/permissions/components and each `lib/<abi>/*.so` opens from the Overview "Native code" card as its own binary; archive safety (§8.4) is implemented and tested. Still open: wiring the server to dispatch through the Docker workers (C2 — the images and their no-network test exist, `docker/`, `make docker-test`), the per-engine "options" part of the cache key (there are no user-tunable engine options yet).
 
 | # | Task | Done when |
 |---|---|---|
 | C1 | Adapter base (`python/drishti_adapters`, `uv`) + the worker contract + schema validation | `python -m drishti_adapters.<engine>` writes valid normalized.json |
-| C2 | Docker images with the §8 sandbox (no network, read-only filesystem, seccomp, limits); the scheduler gets per-engine concurrency and timeouts. Docker starts only when an external engine is requested | An integration test confirms there is no network inside workers |
-| C3 | Ghidra (PyGhidra headless) and angr adapters, decompiling on demand per function | Side-by-side Ghidra / angr / core pseudocode |
-| C4 | Comparison engine (§7.8): boundary agreement, call-set Jaccard, disagreement score; **Compare tab** with synced scrolling | Function list sortable by "engines disagree" |
-| C5 | JADX (APK/DEX/JAR), ILSpy (.NET), wabt (WASM), binwalk (firmware), oletools (Office), YARA | The sample APK browsable as Java; .NET DLL shown as C# |
-| C6 | Container children: analyse each APK `lib/*/*.so` and fat slice as a linked child binary; full extraction with the §8.4 zip-bomb and traversal guards | APK native libraries open from the Overview "Contents" list |
-| C7 | Electron apps: extract `app.asar` and show a JS source tree (with a source-map aware viewer) | Open Claude.app → browse its bundled JS |
+| C2 ◐ | Docker images with the §8 sandbox (no network, read-only filesystem, seccomp, limits); the scheduler gets per-engine concurrency and timeouts. Docker starts only when an external engine is requested | An integration test confirms there is no network inside workers — **images + no-network test done** (`docker/`, `make docker-test`); server-side Docker dispatch still open |
+| C3 ✅ | Ghidra (PyGhidra headless) and angr adapters, decompiling on demand per function | **done 2026-11-23** (#87–91): angr `--list` + on-demand decompilation; three-engine comparison |
+| C4 ✅ | Comparison engine (§7.8): boundary agreement, call-set Jaccard, disagreement score; **Compare tab** with synced scrolling | **done 2026-11-23** (#87–91): sortable list + synced pseudocode panes |
+| C5 ✅ | JADX (APK/DEX/JAR), ILSpy (.NET), wabt (WASM), binwalk (firmware), oletools (Office), YARA | **done 2026-11-23** (#93–95): sample APK browsable as Java; .NET DLL shown as C# |
+| C6 ✅ | Container children: analyse each APK `lib/*/*.so` and fat slice as a linked child binary; full extraction with the §8.4 zip-bomb and traversal guards | **done 2026-11-23** (#93–95): APK native libraries open from the Overview "Native code" card |
+| C7 ✅ | Electron apps: extract `app.asar` and show a JS source tree (with a source-map aware viewer) | **done 2026-11-12**: asar browser |
 
 ## D. AI layer with verification (spec phase 7)
 
@@ -92,4 +116,13 @@ Partly done 2026-11-12: D1 (local Ollama/OpenAI-compatible and cloud Anthropic/O
 
 ## Suggested next session
 
-Milestone A is done and **B1 (the IR) landed 2026-11-12**. Start **B2 (AArch64 lifter first) → B3 (Unicorn differential tests)** on top of `drishti-ir`: lift the AArch64 integer subset into the IR, with everything else going to `INTRINSIC`, then `proptest` random states through both Unicorn and `drishti_ir::State` and require a match. Once dataflow (B4) exists, upgrade `drishti-disasm::vuln` from call-graph reachability to value-level taint. A small memory item can go alongside: shrink `XrefC` from 24 to 16 bytes to bring Chrome-scale binaries back under 450 MB.
+Milestones A, B1, B3 and **B4 (dataflow) are done**; the AArch64 lifter (B2) landed 2026-11-15, and value-flow taint is now **value-level and interprocedural** (DECISIONS #82–83) — so this file's earlier "upgrade `vuln` once B2/B4 land" item is closed.
+
+Next, in order:
+
+1. ~~**B2 second half — the x86-64 lifter.**~~ **Core done 2026-11-23**: `drishti-ir/src/x64.rs` lowers `iced-x86`'s decoded form; `Cfg::build` dispatches on arch; the Unicorn differential suite is green (`crates/drishti-difftest/tests/x64_unicorn.rs`); 97.7% of `netclient-x86_64-O2` lifts and the SSA verifier passes on `netclient-x86_64-{O0,O1,O2,O3,Os}`. Still open from this item: value-level taint on x86-64 (`drishti-disasm::taint` is AArch64-only) and the `read`→`system` fixture — both wait on the ABIs below.
+2. **B5 stack frames + calling conventions** (AAPCS64, SysV AMD64, Win x64) and argument/return recovery — the prerequisite for anything that reads a function's parameters, the decompiler included. **First slice done 2026-11-23** (`drishti-analysis::abi`, `drishti frames`): frame size + callee-saved spills + fp/lr saves + integer signature, both arches. Remaining: unwind/exception frame recovery (`.eh_frame`/`.pdata` into a stack layout), the DWARF ≥ 80% comparison, and using this ABI layer to give x86-64 the value-level taint that B2 still owes.
+3. **B7 `drishti-decompile`** (Phoenix-style structuring → C AST → printer with `line_map`), then B9 the Decompiler tab: the portfolio centrepiece.
+4. ~~C4 Compare tab UI~~ — done 2026-11-23 (DECISIONS #87–91): angr adapter, three-engine comparison, synced pseudocode panes, `line_map` from Ghidra's syntax tree, and the no-network sandbox test.
+
+Memory note: lift and decompile per function, on demand, and cache in an LRU — never decompile a whole binary up front. The old note here (shrink `XRefC` 24 → 16 bytes) is closed: xrefs are 12 bytes now (DECISIONS #53).

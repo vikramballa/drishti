@@ -121,6 +121,66 @@ fn tools() -> Value {
             &["path"]
         ),
         tool(
+            "attention_map",
+            "Attention map of an app (.app, Mach-O, .ipa, .apk/.xapk, .dex): finds the classes, functions, variables and text that implement engagement mechanics (endless feed, autoplay, prefetching the next item, pull-to-refresh, notifications, badges, streaks, disappearing content, social feedback) and attention measurement (time spent, watch time, on-screen impressions, scroll signals, behaviour logging), plus remote experiments and ranking. Starts with a verdict (none/low/some/high) from core mechanics; each mechanic has a confidence (clear/likely/weak); ambiguous words count only next to content words, and names inside libraries not about engagement (WebRTC, Sparkle, Firebase sign-in…) are set aside and listed. Each item has a class/method and (native) an address for explain_function.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app (.app folder, Mach-O, .ipa, .apk, .xapk, .dex)"}, "only": {"type": "string", "description": "Only mechanics whose id/title contains this, e.g. watch, autoplay, time_spent"}, "limit": {"type": "integer", "default": 15, "description": "Evidence items per mechanic"}}),
+            &["path"]
+        ),
+        tool(
+            "data_inventory",
+            "What can this app learn about your device? Every privacy-relevant input its code can reach — battery & charging state, screen, motion, clipboard, location, contacts, photos, camera, microphone, Bluetooth, the advertising ID, hardware identifiers, installed apps, usage stats, network & SIM details — each marked declared (an Info.plist usage key or Android permission) and reachable (an API import, Objective-C selector, class, string literal or Dalvik method reference names it), with the names behind it. A source reachable in code but not declared, where the platform expects a declaration, is the flag. Evidence is by name: it means the code can read the signal, not that it is switched on or sent anywhere.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app (.app folder, Mach-O, .ipa, .apk, .xapk, .dex)"}, "only": {"type": "string", "description": "Only a group (device-state, identity, sensors, personal-data, app-context) or a source id (battery, location, …)"}}),
+            &["path"]
+        ),
+        tool(
+            "hermes_bundle",
+            "Read a React Native Hermes bytecode bundle (index.android.bundle, main.jsbundle, .hbc): the bytecode version, source hash, and the full string table — analytics event names, remote-config keys, URLs, and every function, property and module identifier the JavaScript uses, each marked as an identifier or a literal. On a stripped, R8-obfuscated or App Store-encrypted app this bundle is often the only readable surface left. Works on the bundle itself, or on a file that contains one (.app, .ipa, .apk/.xapk, .zip) since the bundle is found by its magic bytes. Nothing is executed.",
+            json!({"path": {"type": "string", "description": "Absolute path to the bundle, or an app/archive containing one (.app, .ipa, .apk, .xapk, .zip, .bundle, .jsbundle, .hbc)"}}),
+            &["path"]
+        ),
+        tool(
+            "rules_table",
+            "The limits and weights an app's own code compares against and scales by, in plain words — the numbers behind ranking, timers and gates (e.g. 'if watch time is more than 30', 'score * 0.4'). Each rule names the function it lives in and its address. Reads ARM64 machine code (a Mach-O or a .app's main executable). A value the server sends at runtime is not visible here.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app (.app folder or Mach-O)"}, "only": {"type": "string", "description": "Keep rules whose kind, function or text contains this"}}),
+            &["path"]
+        ),
+        tool(
+            "taint_flows",
+            "Prove that untrusted input reaches a dangerous call: interpret the lifted IR (AArch64 or x86-64, using the file's calling convention: AAPCS64, System V or Windows x64) of every function that calls a risky API (system, strcpy, memcpy, dlopen, ...) and follow the value from a source (read, recv, getenv, ...) into it, naming the exact argument that carries the bytes, both addresses, and the function each call is in. The value is followed across calls too: an argument carries into the callee's parameter and a return value back to the caller. A flow through an indirect call (objc_msgSend, a function pointer) stops there. ARM64 and x86-64 machine code (Mach-O, ELF, PE); calls through import thunks and IAT slots are resolved.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app (.app folder or Mach-O)"}, "only": {"type": "string", "description": "Keep flows whose function, source or sink contains this"}}),
+            &["path"]
+        ),
+        tool(
+            "ssa_form",
+            "The dataflow behind a function, as SSA (single-assignment form): for each ARM64 function it computes dominators, natural loops, φ nodes where values merge, then runs constant propagation and dead-code elimination — and verifies that every use is dominated by its single definition. Reports per-function block/value/φ/loop counts, what the passes folded or removed, and any verifier complaint. Use it to check the analysis is sound on a binary.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app (.app folder or Mach-O)"}, "only": {"type": "string", "description": "Keep functions whose name contains this"}, "show": {"type": "boolean", "description": "Also return the SSA form of the matching functions"}, "limit": {"type": "integer", "description": "Most functions to build (default 300)"}}),
+            &["path"]
+        ),
+        tool(
+            "vet_app",
+            "Security & privacy review of an app (.app folder, .ipa, Mach-O, .apk/.xapk) mapped to OWASP MASVS v2: App Transport Security / cleartext traffic, weak crypto and randomness, hard-coded secrets (masked), debug builds, risky entitlements, hardened runtime, exported Android components, WebView bridges, biometric checks, advertising ID and trackers, Apple privacy manifest vs the required-reason APIs the code uses. Returns score/grade, findings with evidence and fixes, components (SBOM), permissions, endpoints, and an integrity digest. Optional `policy` (JSON object: fail_on, min_score, deny_findings, waive_findings, deny_components, deny_tracking_sdks, deny_permissions, deny_endpoints) gives pass/fail.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app"}, "policy": {"type": "object", "description": "Optional organisation policy"}, "format": {"type": "string", "enum": ["json", "markdown"], "default": "markdown"}}),
+            &["path"]
+        ),
+        tool(
+            "sbom",
+            "Software bill of materials of an app as CycloneDX 1.5 JSON: embedded frameworks/dylibs/.so files with versions and SHA-256, and libraries linked in statically (recognised by class names), each with its purpose and whether it tracks users.",
+            json!({"path": {"type": "string", "description": "Absolute path to the app"}}),
+            &["path"]
+        ),
+        tool(
+            "explain_function",
+            "What does this function calculate? Walks one ARM64 function (by address, in a Mach-O or an app's main executable) or one Java method of an Android app (java = 'com.pkg.Class.method') and explains in plain words what it reads, works out (e.g. elapsed time = now − lastActivityTime), compares against which limits, stores and reports — with a step-by-step walk-through tied to addresses/lines. Inner functions and blocks it hands work to are followed.",
+            json!({"path": path, "addr": addr, "java": {"type": "string", "description": "Java method as CLASS.METHOD (Android apps)"}}),
+            &["path"]
+        ),
+        tool(
+            "find_uses",
+            "Who uses this? Every function in an app that reads or changes a variable, or calls a method — each with the steps where it does so, in plain words and under which condition (e.g. 'If `now - self._lastActivityTime` is more than 30: self._currentSessionStartTime = now'). Native names: Class._ivar, Class.property, -[Class selector], 0xADDR; Android: com.pkg.Class.member. Blocks and inner functions are attributed to the method that creates them.",
+            json!({"path": path, "name": {"type": "string", "description": "Variable or method, e.g. WATimeSpentMonitor._lastActivityTime or com.example.Feed.mWatchTimeMs"}}),
+            &["path", "name"]
+        ),
+        tool(
             "nl_query",
             "Ask for functions in plain English (e.g. 'functions that process JSON and write to disk', 'large functions that run shell commands'). Translates to Drishti's function-query language, shows the query it used, and returns the matches.",
             json!({"path": path, "question": {"type": "string"}, "limit": {"type": "integer", "default": 100}}),
@@ -225,6 +285,310 @@ impl Server {
             return Ok(serde_json::to_string_pretty(
                 &json!({"document": doc, "origin": origin, "format": drishti_loader::detect(bytes).format}),
             )?);
+        }
+        if name == "ssa_form" {
+            let l = self.load(&path)?;
+            let only = a.get("only").and_then(Value::as_str).map(str::to_lowercase);
+            let show = a.get("show").and_then(Value::as_bool).unwrap_or(false);
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(300) as usize;
+            let mut out = String::new();
+            let (mut scanned, mut problems) = (0usize, 0usize);
+            for f in &l.analysis.functions {
+                if f.is_thunk || f.insns == 0 || f.insns > 6000 {
+                    continue;
+                }
+                if only
+                    .as_ref()
+                    .is_some_and(|o| !f.name.to_lowercase().contains(o.as_str()))
+                {
+                    continue;
+                }
+                if scanned >= limit {
+                    break;
+                }
+                scanned += 1;
+                let Some((sf, s)) =
+                    drishti_analysis::analyze_function(&l.img, &l.analysis, f.entry)
+                else {
+                    continue;
+                };
+                problems += s.errors.len();
+                out += &format!(
+                    "{} {:#x}: {} blocks, {} values, {} φ, {} loops, folded {}, removed {}\n",
+                    s.name, s.entry, s.blocks, s.values, s.phis, s.loops, s.folded, s.removed
+                );
+                for e in &s.errors {
+                    out += &format!("  ! {e}\n");
+                }
+                if show {
+                    out += &sf.text();
+                }
+            }
+            out += &format!("\n{scanned} function(s), {problems} verifier problem(s).\n");
+            return Ok(out);
+        }
+        if name == "vet_app" || name == "sbom" {
+            use drishti_bundle::vet;
+            let r = vet::vet(std::path::Path::new(&path)).map_err(|e| anyhow::anyhow!(e))?;
+            if name == "sbom" {
+                return Ok(serde_json::to_string_pretty(&vet::cyclonedx(&r))?);
+            }
+            let pr = match a.get("policy") {
+                Some(p) if p.is_object() => Some(vet::apply(
+                    &serde_json::from_value::<vet::Policy>(p.clone()).context("invalid policy")?,
+                    &r,
+                )),
+                _ => None,
+            };
+            if a.get("format").and_then(Value::as_str) == Some("json") {
+                let mut v = serde_json::to_value(&r)?;
+                if let Some(p) = &pr {
+                    v["policy"] = serde_json::to_value(p)?;
+                }
+                return Ok(serde_json::to_string_pretty(&v)?);
+            }
+            return Ok(vet::markdown(&r, pr.as_ref()));
+        }
+        if name == "attention_map" {
+            let r = drishti_server::attention_cli(&self.data_dir, std::path::Path::new(&path))?;
+            let only = a.get("only").and_then(Value::as_str).map(str::to_lowercase);
+            let lim = a
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(15)
+                .min(200) as usize;
+            let mut out = format!("{}\n", r["headline"].as_str().unwrap_or(""));
+            for p in r["verdict"]["points"].as_array().into_iter().flatten() {
+                out += &format!("- {}\n", p.as_str().unwrap_or(""));
+            }
+            for g in r["groups"].as_array().into_iter().flatten() {
+                for m in g["mechanics"].as_array().into_iter().flatten() {
+                    let id = m["id"].as_str().unwrap_or("");
+                    let title = m["title"].as_str().unwrap_or("");
+                    if only.as_ref().is_some_and(|o| {
+                        !id.contains(o.as_str()) && !title.to_lowercase().contains(o.as_str())
+                    }) {
+                        continue;
+                    }
+                    out += &format!(
+                        "\n## {title} [{id}] — {}, {} places ({})\n{}\nWhy: {}\n",
+                        m["confidence"].as_str().unwrap_or(""),
+                        m["count"],
+                        g["title"].as_str().unwrap_or(""),
+                        m["what"].as_str().unwrap_or(""),
+                        m["why"].as_str().unwrap_or("")
+                    );
+                    for e in m["evidence"].as_array().into_iter().flatten().take(lim) {
+                        let mut line = format!("  - {}: ", e["kind"].as_str().unwrap_or(""));
+                        if let Some(o) = e["owner"].as_str() {
+                            line += &format!("{o} :: ");
+                        }
+                        line += e["name"].as_str().unwrap_or("");
+                        if let Some(mm) = e["method"].as_str() {
+                            line += &format!(" (used in {mm})");
+                        }
+                        if let Some(ad) = e["addr"].as_u64() {
+                            line += &format!(" @ {ad:#x}");
+                        }
+                        if let Some(f) = e["file"].as_u64().filter(|f| *f > 0)
+                            && let Some(fp) = r["files"][f as usize]["path"].as_str()
+                        {
+                            line += &format!(" [{fp}]");
+                        }
+                        out += &line;
+                        out += "\n";
+                    }
+                }
+            }
+            for f in r["files"].as_array().into_iter().flatten() {
+                if let Some(n) = f["note"].as_str() {
+                    out += &format!("\nnote: {}: {n}", f["path"].as_str().unwrap_or(""));
+                }
+            }
+            for n in r["notes"].as_array().into_iter().flatten() {
+                out += &format!("\nnote: {}", n.as_str().unwrap_or(""));
+            }
+            return Ok(out);
+        }
+        if name == "data_inventory" {
+            let r = drishti_bundle::sources::inventory(std::path::Path::new(&path))
+                .map_err(|e| anyhow!(e))?;
+            let reachable = r.sources.iter().filter(|s| s.reachable).count();
+            let declared = r.sources.iter().filter(|s| s.declared).count();
+            let mut out = format!(
+                "{} [{}] - {} source(s) reachable in code, {} declared\n",
+                r.app, r.platform, reachable, declared
+            );
+            if !r.undeclared.is_empty() {
+                out += &format!(
+                    "! reachable in code but not declared (where a declaration is expected): {}\n",
+                    r.undeclared.join(", ")
+                );
+            }
+            if !r.declared_unused.is_empty() {
+                out += &format!(
+                    "- declared but no matching code: {}\n",
+                    r.declared_unused.join(", ")
+                );
+            }
+            for s in &r.sources {
+                let mark = if s.undeclared() { "!" } else { "-" };
+                let state = match (s.declared, s.reachable) {
+                    (true, true) => format!("declared, in code ({} hit(s))", s.hits),
+                    (true, false) => "declared, no matching code".to_string(),
+                    (false, true) => format!("in code ({} hit(s)), not declared", s.hits),
+                    (false, false) => String::new(),
+                };
+                out += &format!(
+                    "{mark} {} [{}] - {state}\n    {}\n",
+                    s.title, s.group, s.what
+                );
+                for e in s.evidence.iter().take(6) {
+                    out += &format!("    . {}: {}\n", e.kind, e.text);
+                }
+            }
+            out += &format!("\n{}", r.note);
+            for n in &r.notes {
+                out += &format!("\nnote: {n}");
+            }
+            return Ok(out);
+        }
+        if name == "hermes_bundle" {
+            let f = drishti_loader::hermes::read_file(std::path::Path::new(&path))
+                .map_err(|e| anyhow!(e))?;
+            let mut out = format!(
+                "React Native, Hermes bytecode v{}: {} function(s), {} string(s) ({} identifiers), source hash {}\n",
+                f.version, f.function_count, f.string_count, f.identifier_count, f.source_hash
+            );
+            for s in f.strings.iter().take(200) {
+                out += &format!("{} {}\n", if s.identifier { "#" } else { "-" }, s.value);
+            }
+            if f.functions_named {
+                out += "\nfunctions: ";
+                let names: Vec<String> = f
+                    .functions
+                    .iter()
+                    .filter_map(|f| f.name.clone())
+                    .take(60)
+                    .collect();
+                out += &format!("{}\n", names.join(", "));
+            }
+            if !f.modules.is_empty() {
+                out += "\nmodules: ";
+                let m: Vec<String> = f.modules.iter().map(|m| m.name.clone()).take(40).collect();
+                out += &format!("{}\n", m.join(", "));
+            }
+            if f.strings.len() > 200 {
+                out += &format!("… {} more strings\n", f.strings.len() - 200);
+            }
+            for n in &f.notes {
+                out += &format!("note: {n}\n");
+            }
+            return Ok(out);
+        }
+        if name == "rules_table" {
+            let l = self.load(&path)?;
+            let only = a.get("only").and_then(Value::as_str).map(str::to_lowercase);
+            let names = drishti_loader::objc::Names::new(&l.img);
+            let r = drishti_disasm::rules::extract(
+                &l.img,
+                &l.analysis,
+                &names,
+                drishti_disasm::rules::MAX_FUNCTIONS,
+                std::time::Duration::from_secs(6),
+            );
+            let mut out = format!(
+                "{} rule(s) in {} function(s){}\n",
+                r.rules.len(),
+                r.functions_scanned,
+                if r.truncated { " (partial)" } else { "" }
+            );
+            if !r.counts.is_empty() {
+                let c: Vec<String> = r.counts.iter().map(|(k, n)| format!("{n} {k}")).collect();
+                out += &format!("{}\n", c.join(" · "));
+            }
+            for x in &r.rules {
+                if only.as_ref().is_some_and(|o| {
+                    !x.kind.contains(o.as_str())
+                        && !x.func.to_lowercase().contains(o.as_str())
+                        && !x.what.to_lowercase().contains(o.as_str())
+                }) {
+                    continue;
+                }
+                let lim = x
+                    .limit
+                    .as_deref()
+                    .map(|l| format!(" [{l}]"))
+                    .unwrap_or_default();
+                out += &format!("- {}{} ({}, {:#x})\n", x.what, lim, x.func, x.entry);
+                out += &format!("    {}\n", x.code);
+            }
+            out += &format!("\n{}", r.note);
+            return Ok(out);
+        }
+        if name == "taint_flows" {
+            let l = self.load(&path)?;
+            let only = a.get("only").and_then(Value::as_str).map(str::to_lowercase);
+            let r = drishti_disasm::taint::interprocedural(
+                &l.img,
+                &l.analysis,
+                drishti_disasm::taint::MAX_FUNCTIONS,
+                std::time::Duration::from_secs(6),
+            );
+            let mut out = format!(
+                "{} proven flow(s) in {} function(s) of {} read{}\n",
+                r.flows.len(),
+                r.functions_with_flow,
+                r.functions_scanned,
+                if r.truncated { " (partial)" } else { "" }
+            );
+            for f in &r.flows {
+                if only.as_ref().is_some_and(|o| {
+                    !f.func.to_lowercase().contains(o.as_str())
+                        && !f.source_api.to_lowercase().contains(o.as_str())
+                        && !f.sink_api.to_lowercase().contains(o.as_str())
+                }) {
+                    continue;
+                }
+                out += &format!(
+                    "- {} (arg {}) <- {} in {} ({:#x}); source {:#x} -> sink {:#x}\n",
+                    f.sink_api,
+                    f.arg + 1,
+                    f.source_api,
+                    f.source_func,
+                    f.entry,
+                    f.source_addr,
+                    f.sink_addr
+                );
+            }
+            out += &format!("\n{}", r.note);
+            return Ok(out);
+        }
+        if name == "find_uses" {
+            let n = a
+                .get("name")
+                .and_then(Value::as_str)
+                .context("give `name` (Class._ivar, -[Class sel], com.x.Class.member)")?;
+            let v = drishti_server::uses_cli(&self.data_dir, std::path::Path::new(&path), n)?;
+            return Ok(serde_json::to_string_pretty(&v)?);
+        }
+        if name == "explain_function" {
+            let p = std::path::Path::new(&path);
+            if let Some(j) = a.get("java").and_then(Value::as_str) {
+                let (class, method) = j.rsplit_once('.').context("java wants CLASS.METHOD")?;
+                let (e, src) = drishti_server::explain_java_cli(&self.data_dir, p, class, method)?;
+                return Ok(serde_json::to_string_pretty(
+                    &json!({"explanation": e, "source": src}),
+                )?);
+            }
+            let ad = a
+                .get("addr")
+                .and_then(Value::as_str)
+                .and_then(Addr::parse)
+                .context("give `addr` (native) or `java` (Android)")?
+                .0;
+            let e = drishti_server::explain_cli(&self.data_dir, p, ad)?;
+            return Ok(serde_json::to_string_pretty(&e)?);
         }
         let data_dir = self.data_dir.clone();
         let addr = || -> Result<u64> {
@@ -536,11 +900,10 @@ impl Server {
                 }
                 bq.width = match a.get("width").and_then(Value::as_u64) {
                     None => None,
-                    Some(8) => Some(1),
-                    Some(16) => Some(2),
-                    Some(32) => Some(4),
-                    Some(64) => Some(8),
-                    Some(w) => anyhow::bail!("width {w} must be 8, 16, 32 or 64"),
+                    Some(w) => Some(
+                        eng::width_bytes(w)
+                            .with_context(|| format!("width {w} must be 8, 16, 32 or 64"))?,
+                    ),
                 };
                 bq.endian = match s_of("endian").unwrap_or("file") {
                     "le" | "little" => Some(Order::Little),

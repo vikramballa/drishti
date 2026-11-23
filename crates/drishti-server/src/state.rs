@@ -127,6 +127,30 @@ pub struct AppState {
 
 pub type Shared = Arc<AppState>;
 
+/// Build a minimal in-process state so `drishti` subcommands can reach the
+/// sandboxed external-tool engines (classes, decompile, source) without
+/// standing up the HTTP server. Same construction as [`crate::serve`], always
+/// local/loopback.
+pub fn cli_state(data_dir: &Path) -> anyhow::Result<Shared> {
+    std::fs::create_dir_all(data_dir)?;
+    let db = open_db(&data_dir.join("drishti.db"))?;
+    let (tx, _) = broadcast::channel(16);
+    Ok(Arc::new(AppState {
+        data_dir: data_dir.to_path_buf(),
+        local_mode: true,
+        token: None,
+        upload_limit: 512 * 1024 * 1024,
+        db: Mutex::new(db),
+        sessions: Mutex::new(Vec::new()),
+        session_loads: Mutex::new(HashMap::new()),
+        jobs: Mutex::new(HashMap::new()),
+        events: tx,
+        analysis_slots: Semaphore::new(1),
+        watched: Mutex::new(HashMap::new()),
+        lift_cache: Mutex::new(drishti_disasm::lift::LiftCache::new(lift_cache_bytes())),
+    }))
+}
+
 /// Byte budget of [`AppState::lift_cache`].
 pub fn lift_cache_bytes() -> usize {
     std::env::var("DRISHTI_LIFT_CACHE_MB")

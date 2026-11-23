@@ -3,6 +3,7 @@
 //! indicators of compromise in strings, and well-known crypto constants.
 
 use crate::image::Image;
+use crate::util::{be32, le16, le32};
 use drishti_model::{Addr, Finding, FindingKind, Format, Severity, StringRef};
 use serde::Serialize;
 
@@ -44,19 +45,6 @@ fn has_import(img: &Image, names: &[&str]) -> bool {
         let n = i.name.trim_start_matches('_');
         names.iter().any(|w| n.eq_ignore_ascii_case(w))
     })
-}
-
-fn le32(b: &[u8], o: usize) -> Option<u32> {
-    b.get(o..o.checked_add(4)?)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-fn be32(b: &[u8], o: usize) -> Option<u32> {
-    b.get(o..o.checked_add(4)?)
-        .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
-}
-fn le16(b: &[u8], o: usize) -> Option<u16> {
-    b.get(o..o.checked_add(2)?)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
 }
 
 /// Exploit-mitigation and signing checks for the image's format.

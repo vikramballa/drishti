@@ -25,8 +25,9 @@
 | Crate | Role |
 |---|---|
 | `drishti-model` | Schema types; `drishti schema` emits `schema/drishti.schema.json`. Addresses are `u64` serialized as hex strings. |
-| `drishti-loader` | Magic-byte detection, loaders, memory map (`Image::read`), import slots/stubs, function hints and authoritative extents, triage findings, strings. Input is memory-mapped. |
+| `drishti-loader` | Magic-byte detection, loaders, memory map (`Image::read`), import slots/stubs, function hints and authoritative extents, unwind tables (`unwind.rs`: compact unwind, `.eh_frame` CFI, `.pdata`), triage findings, strings. Input is memory-mapped. |
 | `drishti-disasm` | `arch` (per-instruction flow semantics), `analyze` (discovery driver), `render` (text + model conversion), `normalize` (`AnalysisResult`), `search` (byte/insn/function queries), `vuln` (static input→sink reachability audit), `nlq` (plain-English → function query). |
+| `drishti-analysis` | Dataflow over the lifted IR (milestone B4): `Cfg` (basic blocks + edges), `Dom` (immediate dominators, dominance frontiers), `loops` (natural loops), `ssa` (Cytron φ placement + rename, and the verifier that every use is dominated by its one definition), `passes` (copy/constant propagation, dead-code elimination); `abi` (frames + signatures, checked against unwind tables, `AbiCtx`); `sigdb` (library call arities). |
 | `drishti-ir` | Milestone B: typed P-code-like IR (varnodes, op set), pretty-printer, reference interpreter (`docs/IR.md`). Foundation for the lifter/decompiler; not yet wired into analysis. |
 | `drishti-server` | API, jobs, sessions, storage, watcher, embedded UI. Adds `/vulns` (weak spots) and `/nl-query` (plain-English search). |
 | `drishti-cli` | `drishti` binary: info, strings, disasm, functions, analyze, worker, bench, serve, schema, engines. |

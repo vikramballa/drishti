@@ -4,7 +4,7 @@
 
 use crate::LoadError;
 use crate::image::*;
-use crate::util::{demangle, entropy};
+use crate::util::{demangle, entropy, uleb};
 use drishti_model::{
     Addr, Arch, Endian, Format, Platform, Section, Symbol, SymbolKind, SymbolSource,
 };
@@ -114,22 +114,57 @@ fn raw_sections(
     out
 }
 
-fn uleb(d: &[u8], p: &mut usize) -> Option<u64> {
-    let mut r = 0u64;
-    let mut s = 0u32;
-    loop {
-        let b = *d.get(*p)?;
-        *p += 1;
-        if s < 64 {
-            r |= u64::from(b & 0x7f) << s;
+/// goblin computes the `LC_MAIN` entry as `__TEXT.vmaddr - __TEXT.fileoff +
+/// entryoff` with plain arithmetic, which panics on overflow in debug builds
+/// (fuzz-found). Check it first; `false` only when that sum would overflow.
+fn entry_fits(d: &[u8]) -> bool {
+    let rd32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(
+            d.get(o..o.checked_add(4)?)?.try_into().ok()?,
+        ))
+    };
+    let rd64 = |o: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(
+            d.get(o..o.checked_add(8)?)?.try_into().ok()?,
+        ))
+    };
+    let hdr = match rd32(0) {
+        Some(0xfeed_facf) => 32usize,
+        Some(0xfeed_face) => 28usize,
+        _ => return true, // big-endian or not a thin Mach-O: goblin decides
+    };
+    let Some(ncmds) = rd32(16) else { return true };
+    let (mut text, mut entry) = (None::<(u64, u64)>, None::<u64>);
+    let mut at = hdr;
+    for _ in 0..ncmds.min(4096) {
+        let (Some(cmd), Some(size)) = (rd32(at), rd32(at + 4)) else {
+            break;
+        };
+        match cmd {
+            0x19 if text.is_none() && d.get(at + 8..at + 15) == Some(b"__TEXT\0") => {
+                if let (Some(vm), Some(fo)) = (rd64(at + 24), rd64(at + 40)) {
+                    text = Some((vm, fo));
+                }
+            }
+            0x1 if text.is_none() && d.get(at + 8..at + 15) == Some(b"__TEXT\0") => {
+                if let (Some(vm), Some(fo)) = (rd32(at + 24), rd32(at + 32)) {
+                    text = Some((u64::from(vm), u64::from(fo)));
+                }
+            }
+            0x8000_0028 => entry = rd64(at + 8),
+            _ => {}
         }
-        if b & 0x80 == 0 {
-            return Some(r);
+        if size < 8 {
+            break;
         }
-        s += 7;
-        if s > 70 {
-            return None;
-        }
+        at = match at.checked_add(size as usize) {
+            Some(n) => n,
+            None => break,
+        };
+    }
+    match (text, entry) {
+        (Some((vm, fo)), Some(e)) => vm.checked_sub(fo).and_then(|b| b.checked_add(e)).is_some(),
+        _ => true,
     }
 }
 
@@ -140,6 +175,11 @@ pub(crate) fn load(img: &mut Image) -> Result<(), LoadError> {
         .as_ref()
         .get(img.slice_offset..img.slice_offset + img.slice_len)
         .unwrap_or(&[]);
+    if !entry_fits(bytes) {
+        return Err(LoadError::Malformed(
+            "LC_MAIN entry offset overflows the __TEXT address".into(),
+        ));
+    }
     let m = MachO::parse(bytes, 0).map_err(|e| LoadError::Malformed(e.to_string()))?;
     let le = m.little_endian;
     let (arch, bits) = cpu_arch(m.header.cputype);
@@ -154,6 +194,7 @@ pub(crate) fn load(img: &mut Image) -> Result<(), LoadError> {
     let mut func_starts = None;
     let mut dysym = None;
     let mut encrypted = false;
+    let mut crypt: Option<(u64, u64)> = None;
     let mut export_trie: Option<(usize, usize)> = None;
     for lc in &m.load_commands {
         match &lc.command {
@@ -204,15 +245,34 @@ pub(crate) fn load(img: &mut Image) -> Result<(), LoadError> {
                 }
             }
             CommandVariant::VersionMinIphoneos(_) => img.platform = Platform::Ios,
-            CommandVariant::EncryptionInfo64(e) => encrypted |= e.cryptid != 0,
-            CommandVariant::EncryptionInfo32(e) => encrypted |= e.cryptid != 0,
+            CommandVariant::EncryptionInfo64(e) if e.cryptid != 0 => {
+                encrypted = true;
+                crypt = Some((u64::from(e.cryptoff), u64::from(e.cryptsize)));
+            }
+            CommandVariant::EncryptionInfo32(e) if e.cryptid != 0 => {
+                encrypted = true;
+                crypt = Some((u64::from(e.cryptoff), u64::from(e.cryptsize)));
+            }
             _ => {}
         }
     }
+    img.encrypted = encrypted;
     if encrypted {
         img.warnings.push(
             "Mach-O is App Store–encrypted (cryptid != 0); code bytes are not analysable".into(),
         );
+        // Map the encrypted file range to virtual addresses so callers can tell
+        // which functions are ciphertext (the small stub on page 0 is readable).
+        if let Some((coff, csize)) = crypt.filter(|&(_, s)| s > 0) {
+            img.encrypted_range = img
+                .segments
+                .iter()
+                .find(|s| coff >= s.file_offset && coff < s.file_offset + s.file_size)
+                .map(|s| {
+                    let start = s.vaddr + (coff - s.file_offset);
+                    (start, start + csize)
+                });
+        }
     }
     let text_base = text_base.unwrap_or(0);
     img.image_base = text_base;

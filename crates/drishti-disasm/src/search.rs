@@ -84,6 +84,17 @@ pub enum Order {
     Big,
 }
 
+/// Number width in bits (8, 16, 32, 64) as a byte count.
+pub fn width_bytes(bits: u64) -> Option<u8> {
+    match bits {
+        8 => Some(1),
+        16 => Some(2),
+        32 => Some(4),
+        64 => Some(8),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ByteQuery {
     pub mode: Mode,

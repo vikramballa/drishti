@@ -1,0 +1,10 @@
+target
+**/target
+.git
+.playwright-mcp
+web/node_modules
+corpus/out
+docs
+fuzz
+*.md
+.DS_Store

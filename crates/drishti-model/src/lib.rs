@@ -91,6 +91,9 @@ pub enum Format {
     Pdf,
     /// Electron application archive (modern desktop apps).
     Asar,
+    /// Hermes bytecode (React Native's JavaScript bundle: `index.android.bundle`,
+    /// `main.jsbundle`).
+    Hermes,
     /// Unix `ar` archive (static libraries).
     Archive,
     Raw,
@@ -192,6 +195,11 @@ pub struct FileInfo {
     pub is_stripped: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_packed_suspected: Option<bool>,
+    /// App Store (FairPlay) encrypted: the code bytes are ciphertext on disk,
+    /// so disassembly/decompilation of them is not meaningful until a decrypted
+    /// dump is obtained on-device.
+    #[serde(default)]
+    pub encrypted: bool,
     /// Overall Shannon entropy of the file, 0..8.
     pub entropy: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

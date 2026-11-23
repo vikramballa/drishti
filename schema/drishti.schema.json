@@ -530,6 +530,11 @@
             }
           ]
         },
+        "encrypted": {
+          "default": false,
+          "description": "App Store (FairPlay) encrypted: the code bytes are ciphertext on disk,\nso disassembly/decompilation of them is not meaningful until a decrypted\ndump is obtained on-device.",
+          "type": "boolean"
+        },
         "endian": {
           "anyOf": [
             {
@@ -714,6 +719,11 @@
         {
           "const": "asar",
           "description": "Electron application archive (modern desktop apps).",
+          "type": "string"
+        },
+        {
+          "const": "hermes",
+          "description": "Hermes bytecode (React Native's JavaScript bundle: `index.android.bundle`,\n`main.jsbundle`).",
           "type": "string"
         },
         {

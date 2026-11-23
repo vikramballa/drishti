@@ -20,3 +20,8 @@
   (Ubuntu clang 21.1.8, GNU ld: `clang -g -O2`, then `strip`), downloaded
   from the `linux-samples` CI artifact. GNU ld writes an FDE covering the
   whole `.plt`, which once hid every PLT stub.
+
+`explain-arm64.dylib` — `explain-arm64.c` built with
+`clang -arch arm64 -O1 -dynamiclib -o explain-arm64.dylib explain-arm64.c`
+(an idle timer: clock read, elapsed time, a 30 s limit, a counter); used by
+`tests/explain.rs`.

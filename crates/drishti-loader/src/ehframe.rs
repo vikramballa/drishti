@@ -20,21 +20,7 @@ impl<'a> Reader<'a> {
         s.try_into().ok()
     }
     fn uleb(&mut self) -> Option<u64> {
-        let mut r = 0u64;
-        let mut shift = 0;
-        loop {
-            let b = self.u8()?;
-            if shift < 64 {
-                r |= u64::from(b & 0x7f) << shift;
-            }
-            if b & 0x80 == 0 {
-                return Some(r);
-            }
-            shift += 7;
-            if shift > 70 {
-                return None;
-            }
-        }
+        crate::util::uleb(self.d, &mut self.p)
     }
     fn sleb(&mut self) -> Option<i64> {
         let mut r = 0i64;

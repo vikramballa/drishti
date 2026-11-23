@@ -82,8 +82,8 @@ Big-picture order and reasons: [ROADMAP.md](ROADMAP.md). Finished work: [PROGRES
   - Result: netclient-arm64-O2: 23/23 found by all three, all boundaries agree, call Jaccard 1.0 (Ghidra 5.3 s, radare2 77 ms); `/bin/ls`: 133/137 by all, 131 boundaries agree, mean Jaccard 0.98, 4 functions only one engine found
   - Done when: API returns scores for a corpus binary
 
-- [ ] **Day 14 — Compare tab (UI)**
-  - [ ] Side-by-side view, function list sortable by "engines disagree"
+- [x] **Day 14 — Compare tab (UI)**
+  - [x] Side-by-side view, function list sortable by "engines disagree"
   - Done when: E2E journey opens the Compare tab
 
 - [ ] **Day 15 — Public release**

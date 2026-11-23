@@ -24,6 +24,7 @@ export const GLOSSARY: Record<string, string> = {
   stripped: 'The developer removed the human-readable names of functions, so Drishti shows generated names like sub_1000.',
   decompiler: 'A tool that turns machine code back into readable code that looks like C. The names are guesses, but the logic is real.',
   disassembly: "The program's machine code shown as individual processor instructions.",
+  ir: "Drishti's own step-by-step spelling of each instruction (intermediate representation): every read, write, calculation and jump made explicit, the same way for ARM64 and x86-64.",
   ioc: 'Indicator: a clue such as a web address, IP address or file path that can show where a program connects or what it touches.',
   yara: 'A pattern-matching tool that security researchers use to describe known malware.',
   capa: "A tool from Mandiant that recognises what a program can do from its code, such as 'records audio' or 'encrypts files'.",

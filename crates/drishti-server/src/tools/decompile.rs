@@ -6,13 +6,12 @@
 
 use super::{
     RunSpec, def, input_link, locate, result_path, run, spawn_task, task, tools_dir, version,
-    work_dir,
 };
 use crate::api::{R, bad, not_found, valid_sha};
 use crate::state::{Session, Shared};
 use axum::Json;
 use axum::extract::{Query, State};
-use drishti_model::{Addr, Format};
+use drishti_model::{Addr, Arch, Format};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -45,10 +44,25 @@ pub struct DecompQ {
 fn script_dir(st: &Shared) -> Result<PathBuf, String> {
     let d = tools_dir(st).join("scripts");
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let mut changed = false;
     for (name, src) in SCRIPTS {
         let p = d.join(name);
         if std::fs::read_to_string(&p).ok().as_deref() != Some(src) {
             std::fs::write(&p, src).map_err(|e| e.to_string())?;
+            changed = true;
+        }
+    }
+    // Ghidra compiles scripts into a per-bundle cache keyed by nothing but the
+    // script directory, and keeps serving the old compiled class after the
+    // source changes — the run then dies with `ClassNotFoundException: <name>
+    // not found by <bundle>`. When a script is rewritten, drop the compiled
+    // bundles so the next run compiles the new source.
+    if changed {
+        let home = st.data_dir.join("tools").join("home");
+        if let Ok(gh) = std::fs::read_dir(home.join("Library/ghidra")) {
+            for e in gh.flatten() {
+                let _ = std::fs::remove_dir_all(e.path().join("osgi/compiled-bundles"));
+            }
         }
     }
     Ok(d)
@@ -79,11 +93,40 @@ pub async fn decompile(
     if !s.info.format.is_native() || s.image.is_none() {
         return Err(bad("decompiling works on programs (machine code) only"));
     }
-    // Default: Ghidra when installed, else radare2.
+    // App Store (FairPlay) encrypted code is ciphertext on disk: any
+    // disassembly or decompilation of it is noise. Refuse with a clear
+    // explanation instead of handing the engine scrambled bytes and showing
+    // the garbage as if it were real code. The small loader stub outside the
+    // encrypted range (page 0) is still readable, so only block addresses we
+    // know fall inside it (or, if the range is unknown, all of them).
+    if s.info.encrypted {
+        let in_encrypted = s
+            .image
+            .as_deref()
+            .and_then(|i| i.encrypted_range)
+            .map(|(a, b)| addr >= a && addr < b)
+            .unwrap_or(true);
+        if in_encrypted {
+            return Ok(Json(json!({
+                "status": "encrypted",
+                "addr": Addr(addr),
+                "message": "This app is App Store (FairPlay) encrypted: its code is \
+                    ciphertext on disk and only decrypts on-device, so there is no real \
+                    machine code to decompile here — any output would be noise. What you \
+                    can still read without decrypting: the class and method names, strings, \
+                    and the list of frameworks/SDKs it links. To get decompilable code you \
+                    need a decrypted dump of the binary, made on a device you own (e.g. with \
+                    a tool like frida-ios-dump), then analyse that dump instead."
+            })));
+        }
+    }
+    // Default: Ghidra when installed, else radare2. angr is opt-in: it is a
+    // Python engine, so it starts slower and is used when asked for.
     let engine: &'static str = match q.engine.as_deref() {
         Some("ghidra") => "ghidra",
         Some("radare2") => "radare2",
-        Some(_) => return Err(bad("engine must be ghidra or radare2")),
+        Some("angr") => "angr",
+        Some(_) => return Err(bad("engine must be ghidra, radare2 or angr")),
         None if def("ghidra").and_then(locate).is_some() => "ghidra",
         None => "radare2",
     };
@@ -132,6 +175,25 @@ pub async fn decompile(
         let input = st2.binary_location(&sha2).ok_or("file not found")?;
         let v = match engine {
             "ghidra" => ghidra(&st2, &bin, &input, &s, addr).await?,
+            "angr" => {
+                // angr gets the same fat-slice treatment as the other engines.
+                let work = super::tools_dir(&st2)
+                    .join("tmp")
+                    .join(format!("angr-{}", crate::util::new_id()));
+                std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+                let slice = fat_slice(&work, &s)?;
+                let base = s.image.as_deref().map(|i| i.image_base).unwrap_or(0);
+                let r = super::angr::decompile(
+                    &st2,
+                    slice.as_deref().unwrap_or(&input),
+                    base,
+                    addr,
+                    Duration::from_secs(t.timeout_s),
+                )
+                .await;
+                let _ = std::fs::remove_dir_all(&work);
+                r?
+            }
             _ => radare2(&st2, &bin, &input, &s, addr).await?,
         };
         let mut v = v;
@@ -147,8 +209,8 @@ pub async fn decompile(
     ))
 }
 
-fn ghidra_imported(st: &Shared, sha: &str) -> bool {
-    work_dir(st, "ghidra", sha).join("imported").is_file()
+fn ghidra_imported(_st: &Shared, sha: &str) -> bool {
+    ghidra_project_dir(sha).join("imported").is_file()
 }
 
 /// The analysed slice of a universal binary, written once to
@@ -173,6 +235,15 @@ pub(super) fn fat_slice(work: &Path, s: &Session) -> Result<Option<PathBuf>, Str
         std::fs::write(&out, slice).map_err(|e| e.to_string())?;
     }
     Ok(Some(out))
+}
+
+/// A dot-free base directory for a whole Ghidra job (project under `proj/`,
+/// imported slice, output, marker). Ghidra's headless analyzer rejects any
+/// project or import path with a component starting with '.', which rules out
+/// the data dir `~/.drishti`; the system temp dir has no such component and the
+/// sandbox already permits writing there.
+fn ghidra_project_dir(sha: &str) -> PathBuf {
+    std::env::temp_dir().join("drishti-ghidra").join(sha)
 }
 
 /// Ghidra input: the analysed slice of a universal binary, else the file.
@@ -211,97 +282,140 @@ pub(super) async fn ghidra_script(
         timeout,
     } = job;
     let t = def("ghidra").ok_or("ghidra unknown")?;
-    let work = work_dir(st, "ghidra", &s.sha);
-    std::fs::create_dir_all(work.join("proj")).map_err(|e| e.to_string())?;
+    // Ghidra's headless analyzer refuses any project OR import path that has a
+    // component starting with '.', and Drishti's data dir is `~/.drishti`. Run
+    // the whole Ghidra job (project, imported slice, output, marker) from a
+    // dot-free temp base; the sandbox already permits writing under temp.
+    let work = ghidra_project_dir(&s.sha);
     let scripts = script_dir(st)?;
     let img = s.image.as_deref().ok_or("no image")?;
-    let out = work.join(&out_name);
-    let _ = std::fs::remove_file(&out);
-    let marker = work.join("imported");
-    let mut args: Vec<OsString> = vec![work.join("proj").into(), "drishti".into()];
-    let first = !marker.is_file();
-    let prog_name;
-    if first {
-        let inp = ghidra_input(&work, input, s)?;
-        prog_name = inp
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        args.push("-import".into());
-        args.push(inp.into());
-        if s.info.size > FULL_ANALYSIS_MAX {
-            args.push("-noanalysis".into());
-        }
-    } else {
-        prog_name = std::fs::read_to_string(&marker)
-            .map_err(|e| e.to_string())?
-            .trim()
-            .to_string();
-        args.extend([
-            "-process".into(),
-            prog_name.clone().into(),
-            "-noanalysis".into(),
-            "-readOnly".into(),
-        ]);
-    }
-    args.extend([
-        "-scriptPath".into(),
-        scripts.into_os_string(),
-        "-postScript".into(),
-        script.into(),
-        out.clone().into_os_string(),
-        format!("{:x}", img.image_base).into(),
-    ]);
-    args.extend(script_args);
-    args.extend(["-max-cpu".into(), "2".into()]);
-    let o = run(
-        st,
-        RunSpec {
-            tool: t,
-            bin: bin.to_path_buf(),
-            args,
-            work: work.clone(),
-            extra_writable: Vec::new(),
-            env: vec![("GHIDRA_MAXMEM".into(), "2G".into())],
-            timeout: if first {
-                Duration::from_secs(t.timeout_s)
-            } else {
-                timeout
-            },
-            stdout_cap: 256 << 10,
-        },
-    )
-    .await?;
-    if o.timed_out {
-        return Err(if first {
-            "Ghidra took too long to load this file. Very large apps can take longer than 15 minutes; try radare2 instead.".into()
+    let image_base = format!("{:x}", img.image_base);
+
+    // Run at most twice. A stale or mismatched project — an old marker, a
+    // program Ghidra stored under a different name, or a wiped/corrupt project
+    // — heals itself: we throw the whole job directory away and re-import once
+    // from scratch, rather than failing with a cryptic "program file(s) not
+    // found".
+    let mut tried_fresh = false;
+    loop {
+        let proj = work.join("proj");
+        std::fs::create_dir_all(&proj).map_err(|e| e.to_string())?;
+        let out = work.join(&out_name);
+        let _ = std::fs::remove_file(&out);
+        let marker = work.join("imported");
+        let first = !marker.is_file();
+
+        let mut args: Vec<OsString> = vec![proj.clone().into(), "drishti".into()];
+        let prog_name;
+        if first {
+            let inp = ghidra_input(&work, input, s)?;
+            // Ghidra names the imported program after the file it actually
+            // reads. `ghidra_input` is often a symlink (non-fat input) and
+            // Ghidra follows it, naming the program after the *target's*
+            // basename — so resolve the link to record the real name. If we
+            // recorded the symlink's own name ("input.bin") instead, the next
+            // `-process` could not find the program.
+            prog_name = std::fs::canonicalize(&inp)
+                .ok()
+                .as_deref()
+                .and_then(Path::file_name)
+                .or_else(|| inp.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            args.push("-import".into());
+            args.push(inp.into());
+            if s.info.size > FULL_ANALYSIS_MAX {
+                args.push("-noanalysis".into());
+            }
         } else {
-            "Ghidra took too long on this request.".into()
-        });
-    }
-    let v: Value = match std::fs::read(&out)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-    {
-        Some(v) => v,
-        None => {
-            let log = String::from_utf8_lossy(&o.stdout);
-            let why = log
-                .lines()
-                .rev()
-                .find(|l| l.contains("ERROR") || l.contains("Exception"))
-                .unwrap_or("no output");
-            return Err(format!(
-                "Ghidra failed: {}",
-                why.chars().take(300).collect::<String>()
-            ));
+            prog_name = std::fs::read_to_string(&marker)
+                .map_err(|e| e.to_string())?
+                .trim()
+                .to_string();
+            args.extend([
+                "-process".into(),
+                prog_name.clone().into(),
+                "-noanalysis".into(),
+                "-readOnly".into(),
+            ]);
         }
-    };
-    let _ = std::fs::remove_file(&out);
-    if first {
-        std::fs::write(&marker, &prog_name).map_err(|e| e.to_string())?;
+        args.extend([
+            "-scriptPath".into(),
+            scripts.clone().into_os_string(),
+            "-postScript".into(),
+            script.into(),
+            out.clone().into_os_string(),
+            image_base.clone().into(),
+        ]);
+        args.extend(script_args.clone());
+        args.extend(["-max-cpu".into(), "2".into()]);
+        let o = run(
+            st,
+            RunSpec {
+                tool: t,
+                bin: bin.to_path_buf(),
+                args,
+                work: work.clone(),
+                extra_writable: Vec::new(),
+                env: vec![("GHIDRA_MAXMEM".into(), "2G".into())],
+                timeout: if first {
+                    Duration::from_secs(t.timeout_s)
+                } else {
+                    timeout
+                },
+                stdout_cap: 256 << 10,
+            },
+        )
+        .await?;
+        if o.timed_out {
+            return Err(if first {
+                "Ghidra took too long to load this file. Very large apps can take longer than 15 minutes; try radare2 instead.".into()
+            } else {
+                "Ghidra took too long on this request.".into()
+            });
+        }
+        match std::fs::read(&out)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        {
+            Some(v) => {
+                let _ = std::fs::remove_file(&out);
+                if first {
+                    std::fs::write(&marker, &prog_name).map_err(|e| e.to_string())?;
+                }
+                return Ok((v, o.duration_ms));
+            }
+            None => {
+                let log = String::from_utf8_lossy(&o.stdout);
+                // The project we tried to reuse no longer holds the program we
+                // recorded (renamed, wiped, or corrupt). Rebuild it once.
+                // Either the project no longer holds the program we recorded,
+                // or an earlier import half-finished and left the program in
+                // the project without the marker that says so. Both heal the
+                // same way: wipe the job directory and import once from clean.
+                let stale = (!first
+                    && (log.contains("program file(s) not found")
+                        || log.contains("Requested project program")
+                        || log.contains("No program")))
+                    || log.contains("already exists")
+                    || log.contains("Import failed");
+                if stale && !tried_fresh {
+                    tried_fresh = true;
+                    let _ = std::fs::remove_dir_all(&work);
+                    continue;
+                }
+                let why = log
+                    .lines()
+                    .rev()
+                    .find(|l| l.contains("ERROR") || l.contains("Exception"))
+                    .unwrap_or("no output");
+                return Err(format!(
+                    "Ghidra failed: {}",
+                    why.chars().take(300).collect::<String>()
+                ));
+            }
+        }
     }
-    Ok((v, o.duration_ms))
 }
 
 async fn ghidra(
@@ -324,8 +438,73 @@ async fn ghidra(
     }
     Ok(
         json!({"name": f["name"], "signature": f["signature"], "code": tidy(f["code"].as_str().unwrap_or("")),
+              "line_map": f.get("line_map").cloned().unwrap_or(Value::Array(Vec::new())),
               "duration_ms": ms, "full_analysis": s.info.size <= FULL_ANALYSIS_MAX}),
     )
+}
+
+/// Decompile one function at `addr` straight from a file path (no ingested
+/// Session), for `drishti decompile`. radare2 only: pseudo-C via `pdc`, or
+/// Ghidra-quality `pdg` when the r2ghidra plugin is installed. `arch` picks
+/// the slice of a universal binary.
+pub async fn radare2_path(
+    st: &Shared,
+    input: &Path,
+    arch: Option<Arch>,
+    addr: u64,
+) -> Result<String, String> {
+    let t = def("radare2").ok_or("radare2 is not a known tool")?;
+    let bin = locate(t).ok_or("radare2 is not installed (brew install radare2)")?;
+    let work = tools_dir(st)
+        .join("tmp")
+        .join(format!("r2-{}", crate::util::new_id()));
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let slice = super::classes::sliced_input(input, arch, &work)?;
+    let pdg = super::runners::r2ghidra_available().await;
+    let args: Vec<OsString> = vec![
+        "-q".into(),
+        "-2".into(),
+        "-e".into(),
+        "scr.color=0".into(),
+        "-e".into(),
+        "bin.relocs.apply=true".into(),
+        "-e".into(),
+        "scr.interactive=false".into(),
+        "-c".into(),
+        format!("s {addr:#x}; af; {}", if pdg { "pdg" } else { "pdc" }).into(),
+        slice.into_os_string(),
+    ];
+    let o = run(
+        st,
+        RunSpec {
+            tool: t,
+            bin,
+            args,
+            work: work.clone(),
+            extra_writable: Vec::new(),
+            env: vec![("R2_NOPLUGINS".into(), if pdg { "0" } else { "1" }.into())],
+            timeout: Duration::from_secs(t.timeout_s),
+            stdout_cap: 2 << 20,
+        },
+    )
+    .await;
+    let _ = std::fs::remove_dir_all(&work);
+    let o = o?;
+    if o.timed_out {
+        return Err("radare2 took too long on this function".into());
+    }
+    let code = String::from_utf8_lossy(&o.stdout).into_owned();
+    if code.trim().is_empty() {
+        return Err(format!(
+            "radare2 produced no output (no function at {addr:#x}?){}",
+            if o.stderr.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", o.stderr.chars().take(200).collect::<String>())
+            }
+        ));
+    }
+    Ok(code)
 }
 
 async fn radare2(
@@ -389,9 +568,20 @@ async fn radare2(
     )
 }
 
-/// Trim blank lines Ghidra puts around the function.
+/// Tidy decompiler output without changing line numbering.
+///
+/// `line_map` indexes source lines, so collapsing or dropping blank lines in
+/// the middle would silently point every later line at the wrong address.
+/// Only trailing whitespace and trailing blank lines are removed, which leaves
+/// every earlier line number intact.
 fn tidy(c: &str) -> String {
-    c.trim_matches('\n').replace("\n\n\n", "\n\n")
+    let mut lines: Vec<&str> = c.lines().map(str::trim_end).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let mut s = lines.join("\n");
+    s.push('\n');
+    s
 }
 
 /// Decompiled code already cached for a function (any engine/version):

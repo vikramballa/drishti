@@ -347,6 +347,21 @@ fn is_fortified(name: &str) -> bool {
     core_api(name).1
 }
 
+/// The untrusted-input API an import is, canonicalised (`read`, `recv`, …),
+/// or `None`. Shared with [`crate::taint`].
+pub fn source_api(import: &str) -> Option<&'static str> {
+    SOURCES
+        .iter()
+        .find(|(p, _)| matches(import, p))
+        .map(|(a, _)| *a)
+}
+
+/// The dangerous API an import is, canonicalised (`system`, `strcpy`, …), or
+/// `None`. Shared with [`crate::taint`].
+pub fn sink_api(import: &str) -> Option<&'static str> {
+    SINKS.iter().find(|r| matches(import, r.api)).map(|r| r.api)
+}
+
 /// Functions that reference an import (shared with `insights::behaviors`).
 fn referencing_functions(_img: &Image, a: &Analysis, import_va: u64, out: &mut Vec<u64>) {
     crate::insights::import_users(a, import_va, 4000, out);
@@ -412,6 +427,9 @@ pub fn audit(img: &Image, a: &Analysis) -> VulnReport {
     };
 
     let mut findings: Vec<VulnFinding> = Vec::new();
+    // Proven value flows per function, computed lazily for the same-function
+    // source+sink findings only (the taint walk is the expensive part).
+    let mut taint_cache: HashMap<u64, Vec<crate::taint::Flow>> = HashMap::new();
     for h in &sink_hits {
         let title_fn = name_of(h.f_entry);
         let (confidence, source_api, source_fn, path);
@@ -463,6 +481,25 @@ pub fn audit(img: &Image, a: &Analysis) -> VulnReport {
                 " This is the bounded `_chk` form, which aborts on overflow rather than \
                  corrupting memory silently — lower risk, but still worth confirming the size.",
             );
+        }
+        // Upgrade a same-function finding with a proven value flow, when the
+        // taint walk finds one.
+        if confidence == "high" {
+            let flows = taint_cache
+                .entry(h.f_entry)
+                .or_insert_with(|| crate::taint::function_flows(img, a, h.f_entry));
+            let sink = core_api(&h.api).0.to_ascii_lowercase();
+            if let Some(f) = flows
+                .iter()
+                .find(|f| f.sink_api.eq_ignore_ascii_case(&sink))
+            {
+                explanation.push_str(&format!(
+                    " Proven by value flow: the value from `{}` is passed as argument {} of `{}`.",
+                    f.source_api,
+                    f.arg + 1,
+                    f.sink_api
+                ));
+            }
         }
         findings.push(VulnFinding {
             class: h.rule.class,

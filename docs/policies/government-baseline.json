@@ -1,0 +1,11 @@
+{
+  "name": "Government device baseline (example)",
+  "fail_on": "high",
+  "min_score": 70,
+  "deny_findings": ["ATS-ARBITRARY-LOADS", "DEBUGGABLE", "CLEARTEXT", "SSL-ERROR-PROCEED", "UNSIGNED", "ENT-DISABLE-LIBRARY-VALIDATION"],
+  "waive_findings": [],
+  "deny_tracking_sdks": true,
+  "deny_components": [],
+  "deny_permissions": ["READ_SMS", "RECEIVE_SMS", "READ_CALL_LOG", "QUERY_ALL_PACKAGES", "ACCESS_BACKGROUND_LOCATION", "LocationAlways"],
+  "deny_endpoints": []
+}

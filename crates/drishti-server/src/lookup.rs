@@ -14,6 +14,7 @@ use crate::api::{ApiError, R, bad, valid_sha};
 use crate::net::{HttpReq, fetch};
 use crate::secrets;
 use crate::state::Shared;
+use crate::util::host_of;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -243,24 +244,6 @@ async fn malwarebazaar(sha: &str, key: &str) -> Result<Value, String> {
         }
         other => Err(format!("MalwareBazaar: {}", other.unwrap_or("no answer"))),
     }
-}
-
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://").map(|x| x.1).unwrap_or(url);
-    let host = rest.split(['/', '?', '#']).next()?;
-    let host = host
-        .rsplit('@')
-        .next()?
-        .split(':')
-        .next()?
-        .trim_end_matches('.')
-        .to_lowercase();
-    (host.contains('.')
-        && host.len() <= 253
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
-    .then_some(host)
 }
 
 fn is_private_v4(ip: &std::net::Ipv4Addr) -> bool {

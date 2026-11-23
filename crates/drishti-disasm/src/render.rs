@@ -2,7 +2,7 @@
 //! capstone for AArch64 and other architectures).
 
 use crate::analyze::{Analysis, Func, a64_track_pub};
-use crate::arch::{Flow, decode_a64, decode_x86};
+use crate::arch::{Flow, decode_a64, decode_x86, x86_bits};
 use capstone::prelude::BuildsCapstone;
 use drishti_loader::Image;
 use drishti_loader::util::hex;
@@ -26,11 +26,7 @@ fn kind_of(f: Flow) -> (InsnKind, Vec<Addr>) {
 thread_local! {
     /// Building a Capstone handle costs far more than decoding one
     /// instruction; whole-program instruction search renders millions.
-    static A64: Option<capstone::Capstone> = capstone::Capstone::new()
-        .arm64()
-        .mode(capstone::arch::arm64::ArchMode::Arm)
-        .build()
-        .ok();
+    static A64: Option<capstone::Capstone> = crate::lift::capstone_a64();
 }
 
 /// Disassemble `count` instructions starting at `addr`. `namer` resolves an
@@ -64,7 +60,7 @@ pub fn disasm_bounded(
     let mut out = Vec::with_capacity(count);
     match img.arch {
         Arch::X86 | Arch::X86_64 => {
-            let bits = if img.arch == Arch::X86 { 32 } else { 64 };
+            let bits = x86_bits(img);
             let mut dec = Decoder::with_ip(bits, bytes, addr, DecoderOptions::NONE);
             let mut fmt = IntelFormatter::new();
             fmt.options_mut().set_space_after_operand_separator(true);
@@ -234,7 +230,7 @@ pub fn insn_addrs(img: &Image, start: u64, end: u64) -> Vec<Addr> {
     while a < end && v.len() < 100_000 {
         let len = match img.arch {
             Arch::X86 | Arch::X86_64 => {
-                let bits = if img.arch == Arch::X86 { 32 } else { 64 };
+                let bits = x86_bits(img);
                 match img
                     .read(a, 16)
                     .and_then(|b| decode_x86(b, a, bits, &mut scratch))
