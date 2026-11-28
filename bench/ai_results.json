@@ -1,0 +1,1721 @@
+{
+ "model": "qwen3:4b-instruct",
+ "results": [
+  {
+   "binary": "netclient-arm64-O0",
+   "addr": "0x1000004b0",
+   "real": "main",
+   "seconds": 23.7,
+   "proposed": "send_http_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 2290,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O2",
+   "addr": "0x1000004b0",
+   "real": "main",
+   "seconds": 19.7,
+   "proposed": "send_http_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1975,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O0",
+   "addr": "0x1000004c0",
+   "real": "main",
+   "seconds": 24.8,
+   "proposed": "send_http_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    }
+   ],
+   "tokens": 2215,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O2",
+   "addr": "0x1000004c0",
+   "real": "main",
+   "seconds": 14.5,
+   "proposed": "send_http_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    }
+   ],
+   "tokens": 1599,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O0",
+   "addr": "0x1000004f8",
+   "real": "dense",
+   "seconds": 9.9,
+   "proposed": "map_mode_to_value",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 1051,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O2",
+   "addr": "0x100000500",
+   "real": "dense",
+   "seconds": 9.4,
+   "proposed": "get_config_value",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "unverified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 755,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O0",
+   "addr": "0x100000510",
+   "real": "dense",
+   "seconds": 16.3,
+   "proposed": "map_case_to_value",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 1163,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O2",
+   "addr": "0x100000510",
+   "real": "dense",
+   "seconds": 10.7,
+   "proposed": "get_config_value",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "unverified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 773,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O0",
+   "addr": "0x100000978",
+   "real": "+[Greeter",
+   "seconds": 10.5,
+   "proposed": "createGreeter",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    }
+   ],
+   "tokens": 1027,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O2",
+   "addr": "0x100000978",
+   "real": "+[Greeter",
+   "seconds": 8.8,
+   "proposed": "create_greeter",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    }
+   ],
+   "tokens": 781,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O0",
+   "addr": "0x1000008f0",
+   "real": "+[Greeter",
+   "seconds": 10.5,
+   "proposed": "createGreeter",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_import",
+     "status": "verified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 988,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O2",
+   "addr": "0x1000008f0",
+   "real": "+[Greeter",
+   "seconds": 8.8,
+   "proposed": "create_greeter",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    }
+   ],
+   "tokens": 788,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O0",
+   "addr": "0x10000067c",
+   "real": "usage",
+   "seconds": 9.7,
+   "proposed": "print_usage",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    }
+   ],
+   "tokens": 823,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O2",
+   "addr": "0x1000005e8",
+   "real": "parse_port",
+   "seconds": 13.2,
+   "proposed": "decode_netclient",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1159,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O0",
+   "addr": "0x100000680",
+   "real": "usage",
+   "seconds": 8.8,
+   "proposed": "print_usage",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    }
+   ],
+   "tokens": 762,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O2",
+   "addr": "0x1000005f0",
+   "real": "parse_port",
+   "seconds": 13.2,
+   "proposed": "validate_and_decrypt",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1094,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O0",
+   "addr": "0x100000614",
+   "real": "sparse",
+   "seconds": 11.3,
+   "proposed": "determine_action",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 896,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O2",
+   "addr": "0x100000520",
+   "real": "sparse",
+   "seconds": 11.0,
+   "proposed": "map_input_to_output",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 855,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O0",
+   "addr": "0x1000005c0",
+   "real": "sparse",
+   "seconds": 12.1,
+   "proposed": "determine_config_type",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 924,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O2",
+   "addr": "0x100000530",
+   "real": "sparse",
+   "seconds": 11.2,
+   "proposed": "map_input_to_output",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 855,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O0",
+   "addr": "0x100000a14",
+   "real": "-[Greeter",
+   "seconds": 13.0,
+   "proposed": "generateGreeting",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    }
+   ],
+   "tokens": 1279,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O2",
+   "addr": "0x1000009c4",
+   "real": "-[Greeter",
+   "seconds": 12.3,
+   "proposed": "generateGreeting",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 950,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O0",
+   "addr": "0x100000990",
+   "real": "-[Greeter",
+   "seconds": 9.9,
+   "proposed": "generateGreeting",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1083,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O2",
+   "addr": "0x100000940",
+   "real": "-[Greeter",
+   "seconds": 10.4,
+   "proposed": "generateGreeting",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 809,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O0",
+   "addr": "0x1000006c8",
+   "real": "parse_port",
+   "seconds": 14.4,
+   "proposed": "parse_port",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "field_offset",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1099,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O2",
+   "addr": "0x100000650",
+   "real": "open_conn",
+   "seconds": 12.8,
+   "proposed": "establish_connection",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1224,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O0",
+   "addr": "0x1000006c0",
+   "real": "parse_port",
+   "seconds": 10.8,
+   "proposed": "parse_port",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 1010,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O2",
+   "addr": "0x100000640",
+   "real": "open_conn",
+   "seconds": 13.7,
+   "proposed": "establish_tls_connection",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1186,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O0",
+   "addr": "0x1000006ac",
+   "real": "state_machine",
+   "seconds": 9.7,
+   "proposed": "check_gesture_sequence",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 958,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O2",
+   "addr": "0x100000578",
+   "real": "state_machine",
+   "seconds": 14.5,
+   "proposed": "check_signature",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1118,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O0",
+   "addr": "0x100000630",
+   "real": "state_machine",
+   "seconds": 11.2,
+   "proposed": "check_gesture_sequence",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    }
+   ],
+   "tokens": 1015,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O2",
+   "addr": "0x100000580",
+   "real": "state_machine",
+   "seconds": 12.5,
+   "proposed": "check_magic_sequence",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1014,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O0",
+   "addr": "0x100000b40",
+   "real": "-[Greeter",
+   "seconds": 11.1,
+   "proposed": "greetTimesInto",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    }
+   ],
+   "tokens": 1142,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O2",
+   "addr": "0x100000a54",
+   "real": "-[Greeter",
+   "seconds": 9.1,
+   "proposed": "greetTimesInto",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 903,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O0",
+   "addr": "0x100000aa0",
+   "real": "-[Greeter",
+   "seconds": 10.0,
+   "proposed": "greetTimesInto",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1031,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O2",
+   "addr": "0x1000009e0",
+   "real": "-[Greeter",
+   "seconds": 9.8,
+   "proposed": "greetTimesInto",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 909,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O0",
+   "addr": "0x1000007a4",
+   "real": "open_conn",
+   "seconds": 13.6,
+   "proposed": "connect_to_server",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1271,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O2",
+   "addr": "0x1000006f4",
+   "real": "must",
+   "seconds": 9.5,
+   "proposed": "handle_abort",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 753,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O0",
+   "addr": "0x100000750",
+   "real": "open_conn",
+   "seconds": 14.0,
+   "proposed": "connect_to_server",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    }
+   ],
+   "tokens": 1217,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-x86_64-O2",
+   "addr": "0x1000006d0",
+   "real": "must",
+   "seconds": 10.4,
+   "proposed": "handle_negative_error",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "field_offset",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 761,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O0",
+   "addr": "0x1000007a8",
+   "real": "main",
+   "seconds": 28.4,
+   "proposed": "handle_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    }
+   ],
+   "tokens": 2010,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-arm64-O2",
+   "addr": "0x1000005fc",
+   "real": "main",
+   "seconds": 21.2,
+   "proposed": "handle_http_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 2196,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O0",
+   "addr": "0x100000700",
+   "real": "main",
+   "seconds": 28.4,
+   "proposed": "handle_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "verified"
+    },
+    {
+     "type": "calls_import",
+     "status": "verified"
+    }
+   ],
+   "tokens": 1941,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "switches-x86_64-O2",
+   "addr": "0x100000600",
+   "real": "main",
+   "seconds": 21.6,
+   "proposed": "handle_http_request",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "field_offset",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 1904,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O0",
+   "addr": "0x100000c00",
+   "real": "-[Greeter",
+   "seconds": 6.4,
+   "proposed": "get_name",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    }
+   ],
+   "tokens": 622,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-arm64-O2",
+   "addr": "0x100000ad4",
+   "real": "-[Greeter",
+   "seconds": 6.2,
+   "proposed": "get_name",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    }
+   ],
+   "tokens": 580,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O0",
+   "addr": "0x100000b50",
+   "real": "-[Greeter",
+   "seconds": 10.3,
+   "proposed": "get_name",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "refuted"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 712,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "greeter-x86_64-O2",
+   "addr": "0x100000a80",
+   "real": "-[Greeter",
+   "seconds": 6.3,
+   "proposed": "get_name",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "returns_constant",
+     "status": "refuted"
+    },
+    {
+     "type": "field_offset",
+     "status": "verified"
+    }
+   ],
+   "tokens": 583,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O0",
+   "addr": "0x10000088c",
+   "real": "must",
+   "seconds": 10.3,
+   "proposed": "handle_negative_error",
+   "acceptable": false,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "references_string",
+     "status": "verified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 816,
+   "cost_usd": 0.0
+  },
+  {
+   "binary": "netclient-arm64-O2",
+   "addr": "0x100000718",
+   "real": "send_all",
+   "seconds": 9.0,
+   "proposed": "retry_send",
+   "acceptable": true,
+   "claims": [
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "calls_function",
+     "status": "verified"
+    },
+    {
+     "type": "returns_constant",
+     "status": "unverified"
+    },
+    {
+     "type": "note",
+     "status": "unverified"
+    }
+   ],
+   "tokens": 794,
+   "cost_usd": 0.0
+  }
+ ]
+}
