@@ -1534,6 +1534,17 @@ pub fn run_http(data_dir: &Path, port: u16) -> Result<()> {
         };
         let mut parts = request_line.split_whitespace();
         let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if len > 4 << 20 {
+            respond(&mut stream, "413 Payload Too Large", "{}");
+            continue;
+        }
+        // Read the body before any reply, refusals included: closing a socket
+        // with unread input makes Linux send a reset, and the client then
+        // loses the response it was sent.
+        let mut body = vec![0u8; len];
+        if reader.read_exact(&mut body).is_err() {
+            continue;
+        }
         if path != "/mcp" {
             respond(&mut stream, "404 Not Found", "{}");
             continue;
@@ -1554,14 +1565,6 @@ pub fn run_http(data_dir: &Path, port: u16) -> Result<()> {
         }
         if method != "POST" {
             respond(&mut stream, "405 Method Not Allowed", "{}");
-            continue;
-        }
-        if len > 4 << 20 {
-            respond(&mut stream, "413 Payload Too Large", "{}");
-            continue;
-        }
-        let mut body = vec![0u8; len];
-        if reader.read_exact(&mut body).is_err() {
             continue;
         }
         let reply = match serde_json::from_slice::<Value>(&body) {
