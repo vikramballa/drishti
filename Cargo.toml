@@ -9,6 +9,7 @@ default-members = [
     "crates/drishti-analysis",
     "crates/drishti-decompile",
     "crates/drishti-disasm",
+    "crates/drishti-emu",
     "crates/drishti-ir",
     "crates/drishti-loader",
     "crates/drishti-model",

@@ -26,6 +26,22 @@ Phase 5 (own IR / lifter / dataflow) is **done**; Phase 6 (own decompiler) is **
 - [x] B9 a dedicated Decompiler tab — **done 2026-11-28** (DECISIONS #127): C ↔ instructions/IR ↔ CFG map, linked both ways.
 - [x] B10 recompilation + behaviour benchmark vs Ghidra/angr → `bench/report.md` (`bench/decompilers.py`) — **done 2026-11-24** (DECISIONS #119).
 
+**Phase 7 — AI layer, verifier and MCP server: execution plan (2026-11-28)**
+
+Spec §10 Phase 7 tasks and acceptance, in dependency order. Already in place before this plan: Ollama + cloud chat (`ai.rs`), streaming Q&A with fact citations, `<claims>` checking against imports/strings/calls (`claims.rs`), MCP over stdio with 13 tools.
+
+| # | Step | Done when |
+|---|---|---|
+| P7.1 | `drishti-emu`: bounded emulation of one function on the IR interpreter (already difftested against Unicorn, so no Unicorn in the binary): image-backed paged memory with chained-fixup pointers, stack/heap, libc models, unknown imports stop with a status; 10 M instructions / 256 MB / 30 s limits. `drishti emulate`, `POST …/emulate`, MCP `emulate` | corpus functions (`parse_port("443")`, `mix`, `dense`, `fib`, `state_machine("GET")`) return the source's values on arm64 + x86-64, -O0 + -O2 |
+| P7.2 | Claims v2 + verifier: `calls_import`, `calls_function`, `references_string`, `returns_constant` (emulated from several states), `field_offset` (memory accesses through a parameter), free text; VERIFIED / REFUTED / UNVERIFIED. `POST …/verify`, MCP `verify_claim` | each type verified and refuted on corpus functions in tests |
+| P7.3 | Provider abstraction: Anthropic, OpenAI-compatible (incl. Ollama), Null (AI off); one JSON-completion call with token usage; cost from a per-model price table; totals in Settings | AI off → every non-AI test passes; usage recorded per run |
+| P7.4 | AI tasks (`name_function`, `name_variables`, `summarize_function`, `explain_selection`, `suggest_types`, `triage_report`): versioned prompt files with hash, JSON output validated, every output carries `claims`, multi-engine context, cache by (prompt hash, input hash, model) | cached second run costs 0 tokens; malformed output rejected |
+| P7.5 | Suggestions as AI annotations (pending → accepted/rejected), auto-accept verified (setting); UI AI panel with badges in the Code and Decompiler views | accept renames the function everywhere; refuted never auto-applied (test) |
+| P7.6 | MCP v1 tools: `file_info`, `xrefs_from`, `compare_engines`, `rename`, `comment`, `emulate`, `verify_claim`, `ai_suggest`; HTTP transport (`POST /mcp`) next to stdio; setup doc for Claude Code | MCP test: open, list, decompile, compare, rename |
+| P7.7 | Acceptance report: 50 corpus functions named by a local model (Ollama, free) against their real symbol names; claims verified / refuted / unverified | `bench/ai_report.md` published |
+
+The optional fine-tuning experiment is out of scope for this pass (recorded, not done).
+
 **Phase 7+ and beyond** (spec §10)
 - [x] C2 server dispatch through the Docker workers — **done 2026-11-28** (`drishti serve --tools docker`, DECISIONS #128).
 - [ ] D3 emulation verifier (`drishti-emu`, Unicorn) for `returns_constant`; D4 AI accept/reject panel + cost tracking; D5 MCP `compare_engines` / `emulate` / `verify_claim` + HTTP/SSE transport.

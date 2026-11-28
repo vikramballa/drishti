@@ -502,6 +502,7 @@ dependencies = [
  "drishti-bundle",
  "drishti-decompile",
  "drishti-disasm",
+ "drishti-emu",
  "drishti-ir",
  "drishti-loader",
  "drishti-model",
@@ -544,6 +545,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "drishti-emu"
+version = "0.1.0"
+dependencies = [
+ "drishti-disasm",
+ "drishti-ir",
+ "drishti-loader",
+ "drishti-model",
+ "iced-x86",
+ "serde",
 ]
 
 [[package]]
@@ -593,6 +606,7 @@ dependencies = [
  "drishti-bundle",
  "drishti-decompile",
  "drishti-disasm",
+ "drishti-emu",
  "drishti-loader",
  "drishti-model",
  "futures-util",

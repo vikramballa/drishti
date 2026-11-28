@@ -232,6 +232,25 @@ enum Cmd {
     /// decompiler (`core`: AArch64 / x86-64, Mach-O / ELF / PE, in-process);
     /// `--engine r2` uses radare2 instead (Ghidra-quality with r2ghidra).
     /// Get an address from `drishti functions` or `drishti classes`.
+    /// Emulate one function with given arguments on Drishti's IR
+    /// interpreter (never natively): returned value, calls made, output,
+    /// or why it stopped. Strings are passed as pointers to a copy.
+    Emulate {
+        /// A binary, or a .app bundle directory (its main executable).
+        path: PathBuf,
+        /// Function name (`parse_port`) or address (`0x100000a54`).
+        func: String,
+        /// Arguments: integers (`443`, `0x1f`, `-1`) or quoted strings
+        /// (`'"8080"'`).
+        args: Vec<String>,
+        #[arg(long)]
+        arch: Option<String>,
+        /// Instruction budget (default 10,000,000).
+        #[arg(long)]
+        max_insns: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
     Decompile {
         /// A binary, or a .app bundle directory (its main executable).
         path: PathBuf,
@@ -1443,6 +1462,67 @@ fn main() -> Result<()> {
                 parse_arch(&arch)?,
             )?;
             print_classes(&dump, filter.as_deref(), methods, limit, json)?;
+        }
+        Cmd::Emulate {
+            path,
+            func,
+            args,
+            arch,
+            max_insns,
+            json,
+        } => {
+            let exe = if path.is_dir() {
+                drishti_bundle::main_executable(&path)
+                    .ok_or_else(|| anyhow::anyhow!("no executable found in {}", path.display()))?
+            } else {
+                path.clone()
+            };
+            let (_blob, img) = load(&exe, &arch)?;
+            let img = img.context("not a native binary")?;
+            let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
+            let want = func.trim_start_matches('_');
+            let by_name = a
+                .functions
+                .iter()
+                .find(|f| f.name.trim_start_matches('_') == want)
+                .map(|f| f.entry);
+            let entry = match (func.starts_with("0x"), by_name, Addr::parse(&func)) {
+                (false, Some(e), _) => e,
+                (_, _, Some(x)) => x.0,
+                _ => bail!("no function named {func}"),
+            };
+            let parsed: Vec<drishti_emu::Arg> = args
+                .iter()
+                .map(|x| {
+                    drishti_emu::Arg::parse(x)
+                        .ok_or_else(|| anyhow::anyhow!("bad argument {x} (a number or \"text\")"))
+                })
+                .collect::<Result<_>>()?;
+            let mut emu = drishti_emu::Emu::new(&img, Some(&a))
+                .context("no emulator for this architecture (AArch64 and x86-64 only)")?;
+            let mut limits = drishti_emu::Limits::default();
+            if let Some(n) = max_insns {
+                limits.max_insns = n;
+            }
+            let o = emu.call(entry, &parsed, &limits);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&o)?);
+            } else {
+                match (&o.status, o.ret) {
+                    (drishti_emu::Status::Returned, Some(r)) => {
+                        println!("returned {r} ({r:#x}, as int {})", r as i32)
+                    }
+                    (st, _) => println!("stopped: {}", serde_json::to_string(st)?),
+                }
+                println!("{} instructions, {} ms", o.insns, o.duration_ms);
+                for c in o.calls.iter().take(20) {
+                    let args: Vec<String> = c.args.iter().map(|v| format!("{v:#x}")).collect();
+                    println!("  call {} ({})", c.name, args.join(", "));
+                }
+                if !o.output.is_empty() {
+                    println!("output:\n{}", o.output.trim_end());
+                }
+            }
         }
         Cmd::Decompile {
             path,

@@ -1,0 +1,17 @@
+[package]
+name = "drishti-emu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bounded emulation of one function on Drishti's IR interpreter (spec §7.9); never runs the input natively"
+
+[dependencies]
+drishti-disasm = { version = "0.1.0", path = "../drishti-disasm" }
+drishti-ir = { version = "0.1.0", path = "../drishti-ir" }
+drishti-loader = { version = "0.1.0", path = "../drishti-loader" }
+drishti-model = { version = "0.1.0", path = "../drishti-model" }
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]

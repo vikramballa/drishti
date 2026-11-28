@@ -8,6 +8,7 @@ pub mod attention;
 pub mod bundle;
 pub mod claims;
 pub mod data;
+pub mod emulate;
 pub mod engines;
 pub mod extra;
 pub mod hermes;
@@ -24,6 +25,7 @@ pub mod taint;
 pub mod tools;
 pub mod uses;
 pub mod util;
+pub mod verify;
 pub mod vet;
 
 use axum::Router;
@@ -156,6 +158,8 @@ pub fn router(st: Shared) -> Router {
         .route("/binaries/{sha}/ai/ask", post(ai::ask))
         .route("/binaries/{sha}/ai/facts", get(ai::facts))
         .route("/binaries/{sha}/ai/claims", post(ai::claims))
+        .route("/binaries/{sha}/emulate", post(emulate::post))
+        .route("/binaries/{sha}/verify", post(verify::post))
         .route("/ai/cloud/{id}/models", get(ai::cloud_models_ep))
         .route("/secrets", get(secrets_get))
         .route(

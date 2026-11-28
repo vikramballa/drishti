@@ -11,6 +11,7 @@ anyhow.workspace = true
 clap = { version = "4.6.7", features = ["derive"] }
 drishti-bundle = { version = "0.1.0", path = "../drishti-bundle" }
 drishti-analysis = { version = "0.1.0", path = "../drishti-analysis" }
+drishti-emu = { version = "0.1.0", path = "../drishti-emu" }
 drishti-decompile = { version = "0.1.0", path = "../drishti-decompile" }
 drishti-disasm = { version = "0.1.0", path = "../drishti-disasm" }
 drishti-ir = { version = "0.1.0", path = "../drishti-ir" }

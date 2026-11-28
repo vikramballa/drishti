@@ -197,6 +197,30 @@ fn core_engine_decompiles_over_http() {
     )
     .expect("bad engine");
     assert_eq!(st, 400);
+    // Emulation (P7.1): the corpus `dense(3)` returns 41.
+    if file.ends_with("switches-arm64-O0") {
+        let all = format!("/api/v1/binaries/{sha}/functions?limit=500");
+        let (_, resp) = http(port, "GET", &all, "").expect("functions");
+        let v: serde_json::Value = serde_json::from_str(&resp).expect("json");
+        let dense = v["items"]
+            .as_array()
+            .and_then(|a| a.iter().find(|r| r["name"] == "_dense"))
+            .and_then(|r| r["entry"].as_str())
+            .expect("dense")
+            .to_string();
+        let body = format!(r#"{{"addr":"{dense}","args":[3]}}"#);
+        let (st, resp) = http(
+            port,
+            "POST",
+            &format!("/api/v1/binaries/{sha}/emulate"),
+            &body,
+        )
+        .expect("emulate");
+        assert_eq!(st, 200, "{resp}");
+        let e: serde_json::Value = serde_json::from_str(&resp).expect("json");
+        assert_eq!(e["outcome"]["status"]["kind"], "returned", "{e}");
+        assert_eq!(e["outcome"]["ret"], 41, "{e}");
+    }
     drop(srv);
     let _ = std::fs::remove_dir_all(&dir);
 }

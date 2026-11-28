@@ -65,6 +65,14 @@ fn tools() -> Value {
             &["path"]
         ),
         tool(
+            "emulate",
+            "Run one function on Drishti's IR interpreter (never natively) with the given arguments and report what it returns, the calls it makes (C-library imports are modelled; an unmodelled import stops the run and is named) and what it prints. Arguments: integers (443, \"0x1f\", -1) or strings (\"\\\"8080\\\"\" — a quoted string is passed as a pointer to a copy). Limits: max_insns (default 10,000,000), 256 MB, 30 s.",
+            json!({"path": path, "addr": addr, "name": {"type": "string", "description": "Function name, e.g. parse_port"},
+                   "args": {"type": "array", "items": {"type": ["string", "integer"]}},
+                   "max_insns": {"type": "integer"}}),
+            &["path"]
+        ),
+        tool(
             "disassemble",
             "Disassemble `count` instructions starting at an address.",
             json!({"path": path, "addr": addr, "count": {"type": "integer", "default": 40}}),
@@ -820,6 +828,47 @@ impl Server {
                     s += &format!("// warning: {w}\n");
                 }
                 s
+            }
+            "emulate" => {
+                let entry = match a.get("name").and_then(Value::as_str) {
+                    Some(n) if a.get("addr").is_none() => {
+                        let n = n.trim_start_matches('_');
+                        l.analysis
+                            .functions
+                            .iter()
+                            .find(|f| f.name.trim_start_matches('_') == n)
+                            .map(|f| f.entry)
+                            .with_context(|| format!("no function named {n}"))?
+                    }
+                    _ => addr()?,
+                };
+                let args: Vec<drishti_emu::Arg> = a
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|v| {
+                        v.iter()
+                            .map(|x| match x {
+                                Value::Number(n) => n
+                                    .as_i64()
+                                    .map(|i| drishti_emu::Arg::Int(i as u64))
+                                    .or_else(|| n.as_u64().map(drishti_emu::Arg::Int))
+                                    .context("bad number"),
+                                Value::String(t) => {
+                                    drishti_emu::Arg::parse(t).context("bad argument")
+                                }
+                                _ => Err(anyhow!("arguments are numbers or strings")),
+                            })
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .transpose()?
+                    .unwrap_or_default();
+                let mut limits = drishti_emu::Limits::default();
+                if let Some(n) = a.get("max_insns").and_then(Value::as_u64) {
+                    limits.max_insns = n.min(limits.max_insns);
+                }
+                let mut emu = drishti_emu::Emu::new(&l.img, Some(&l.analysis))
+                    .context("no emulator for this architecture")?;
+                serde_json::to_string_pretty(&emu.call(entry, &args, &limits))?
             }
             "disassemble" => {
                 let count = a

@@ -2932,11 +2932,19 @@ mod tests {
         assert_eq!(secrets_in(&pem)[0].1, "high");
         assert!(secrets_in("gho_ghostty_terminal_settings_value_xx").is_empty());
         assert_eq!(
-            secrets_in(&format!("{}{}", "gh", "p_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"))[0].0,
+            secrets_in(&format!(
+                "{}{}",
+                "gh", "p_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"
+            ))[0]
+                .0,
             "GitHub token"
         );
         assert_eq!(
-            secrets_in(&format!("{}{}", "AI", "zaSyA1234567890abcdefghijklmnopqrstuv"))[0].1,
+            secrets_in(&format!(
+                "{}{}",
+                "AI", "zaSyA1234567890abcdefghijklmnopqrstuv"
+            ))[0]
+                .1,
             "info"
         );
     }

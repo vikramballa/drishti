@@ -128,6 +128,7 @@ fn mcp_stdio_round_trip() {
         "list_functions",
         "function",
         "decompile",
+        "emulate",
         "disassemble",
         "xrefs_to",
         "strings",
@@ -192,6 +193,19 @@ fn mcp_stdio_round_trip() {
     assert!(text.contains("main("), "{text}");
     let (err, _) = m.tool(11, "decompile", json!({"path": path, "name": "no_such_fn"}));
     assert!(err, "an unknown name is an error");
+
+    // emulate: the corpus `parse_port` returns its argument's value (P7.1).
+    if bin.ends_with("netclient") {
+        let (err, text) = m.tool(
+            12,
+            "emulate",
+            json!({"path": path, "name": "parse_port", "args": ["\"8080\""]}),
+        );
+        assert!(!err, "{text}");
+        let v: Value = serde_json::from_str(&text).expect("json outcome");
+        assert_eq!(v["status"]["kind"], "returned", "{v}");
+        assert_eq!(v["ret"], 8080, "{v}");
+    }
 
     // The data-collection inventory runs and reports in plain words.
     let (err, text) = m.tool(20, "data_inventory", json!({"path": path}));
