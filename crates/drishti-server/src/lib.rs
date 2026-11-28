@@ -12,6 +12,7 @@ pub mod emulate;
 pub mod engines;
 pub mod extra;
 pub mod hermes;
+pub mod llm;
 pub mod lookup;
 pub mod mac;
 pub mod net;
@@ -22,6 +23,7 @@ pub mod search;
 pub mod secrets;
 pub mod state;
 pub mod taint;
+pub mod tasks;
 pub mod tools;
 pub mod uses;
 pub mod util;
@@ -160,6 +162,8 @@ pub fn router(st: Shared) -> Router {
         .route("/binaries/{sha}/ai/claims", post(ai::claims))
         .route("/binaries/{sha}/emulate", post(emulate::post))
         .route("/binaries/{sha}/verify", post(verify::post))
+        .route("/binaries/{sha}/ai/task", post(tasks::post))
+        .route("/ai/usage", get(tasks::usage))
         .route("/ai/cloud/{id}/models", get(ai::cloud_models_ep))
         .route("/secrets", get(secrets_get))
         .route(
@@ -430,6 +434,135 @@ pub fn explain_java_cli(
     cli_runtime()?
         .block_on(attention::explain_java(&st, input, class, method))
         .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// Open `input` in a CLI state and wait for its analysis; returns the sha.
+async fn open_analysed(st: &state::Shared, input: &std::path::Path) -> anyhow::Result<String> {
+    let v = api::open_local(st, input.to_path_buf(), true)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let sha = v["binary_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("open failed"))?
+        .to_string();
+    let t0 = std::time::Instant::now();
+    loop {
+        if let Ok(s) = api::session(st, &sha).await
+            && s.analysis.is_some()
+        {
+            return Ok(sha);
+        }
+        if t0.elapsed() > std::time::Duration::from_secs(600) {
+            anyhow::bail!("analysis did not finish in 10 minutes");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// CLI/MCP entry: run one AI task (P7.4) on a file (blocking).
+pub fn ai_task_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    task: &str,
+    addr: Option<u64>,
+    selection: Option<String>,
+) -> anyhow::Result<serde_json::Value> {
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?.block_on(async {
+        let sha = open_analysed(&st, input).await?;
+        let req = tasks::TaskReq {
+            task: task.to_string(),
+            addr: addr.map(drishti_model::Addr),
+            selection,
+            fresh: false,
+        };
+        tasks::run(&st, &sha, &req)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.1))
+    })
+}
+
+/// CLI/MCP entry: one function's code from every decompiler — Drishti's own
+/// and each installed external engine (Ghidra, angr, radare2), waiting up to
+/// `wait` for engines that run as background tasks — with simple agreement
+/// metrics against Drishti's output.
+pub fn compare_cli(
+    data_dir: &std::path::Path,
+    input: &std::path::Path,
+    addr: u64,
+    wait: std::time::Duration,
+) -> anyhow::Result<serde_json::Value> {
+    use axum::extract::{Path, Query, State};
+    let st = state::cli_state(data_dir)?;
+    cli_runtime()?.block_on(async {
+        let sha = open_analysed(&st, input).await?;
+        let mut out = serde_json::Map::new();
+        let t0 = std::time::Instant::now();
+        for engine in ["core", "ghidra", "angr", "radare2"] {
+            let v = loop {
+                let q = tools::decompile::DecompQ {
+                    addr: format!("{addr:#x}"),
+                    engine: Some(engine.into()),
+                };
+                let r = tools::decompile::decompile(State(st.clone()), Path(sha.clone()), Query(q))
+                    .await
+                    .map(|j| j.0)
+                    .unwrap_or_else(|e| serde_json::json!({"status": "failed", "message": e.1}));
+                let running = matches!(r["status"].as_str(), Some("queued" | "running"));
+                if !running || t0.elapsed() > wait {
+                    break r;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            };
+            out.insert(engine.to_string(), v);
+        }
+        // Agreement: which called names each engine's code mentions.
+        let names = |code: &str| -> std::collections::BTreeSet<String> {
+            let mut s = std::collections::BTreeSet::new();
+            let b = code.as_bytes();
+            let mut i = 0;
+            while i < b.len() {
+                if b[i].is_ascii_alphabetic() || b[i] == b'_' {
+                    let st = i;
+                    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                        i += 1;
+                    }
+                    if b.get(i) == Some(&b'(') {
+                        let n = code[st..i].trim_start_matches('_').to_string();
+                        if !["if", "while", "for", "switch", "return", "sizeof"].contains(&n.as_str()) {
+                            s.insert(n);
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            s
+        };
+        let core_calls = out
+            .get("core")
+            .and_then(|v| v["code"].as_str())
+            .map(names)
+            .unwrap_or_default();
+        let mut summary = Vec::new();
+        for (engine, v) in &out {
+            let Some(code) = v["code"].as_str() else {
+                summary.push(serde_json::json!({"engine": engine, "status": v["status"], "message": v["message"]}));
+                continue;
+            };
+            let calls = names(code);
+            let inter = calls.intersection(&core_calls).count();
+            let uni = calls.union(&core_calls).count().max(1);
+            summary.push(serde_json::json!({
+                "engine": engine, "status": v["status"],
+                "lines": code.lines().count(),
+                "gotos": code.matches("goto ").count(),
+                "calls": calls,
+                "call_agreement_with_core": inter as f64 / uni as f64,
+            }));
+        }
+        Ok(serde_json::json!({"addr": format!("{addr:#x}"), "summary": summary, "engines": out}))
+    })
 }
 
 pub async fn serve(cfg: Config) -> anyhow::Result<()> {

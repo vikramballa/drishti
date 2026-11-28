@@ -83,6 +83,15 @@ export interface ToolInfo {
   install: string; homepage: string; license: string; heavy: boolean; auto: boolean; setup: SetupState | null; java_ok: boolean; extra: Record<string, unknown> | null;
 }
 export interface FileTool { id: string; name: string; what: string; kind: string; installed: boolean; install: string; heavy: boolean; setup: SetupState | null; status: 'idle' | 'queued' | 'running' | 'done' | 'failed'; error: string | null; result: ToolResult | null }
+/** A structured claim and the verifier's verdict on it (P7.2). */
+export interface CheckedClaim { claim: Record<string, unknown>; status: 'verified' | 'refuted' | 'unverified'; reason: string }
+export interface AiTaskResult {
+  task: string; prompt_version: number; prompt_hash: string;
+  output: Record<string, unknown>; claims: CheckedClaim[]; verified: number; refuted: number;
+  usage: { cached: boolean; input_tokens: number; output_tokens: number; cost_usd: number | null; provider: string; model: string; location?: string };
+  annotation: null | { id: string; addr: Addr; value: string; ai_status: string };
+}
+export interface AiUsage { runs: number; cached: number; input_tokens: number; output_tokens: number; cost_usd: number; by_model: { model: string; provider: string; runs: number; cached: number; input_tokens: number; output_tokens: number; cost_usd: number | null; unpriced_runs: number }[] }
 export interface LineMap { line: number; addrs: Addr[] }
 export interface Decompiled { status: 'done' | 'queued' | 'running' | 'failed' | 'missing' | 'encrypted'; engine: string; code?: string; name?: string; signature?: string; message?: string | null; install?: string; first_time?: boolean; elapsed_s?: number; duration_ms?: number; quality?: string; line_map?: LineMap[] }
 export interface EngineSeen { blocks: number; calls: number; size: number }
@@ -332,6 +341,13 @@ export const api = {
   xrefsTo: (sha: string, addr: Addr) => get<{ items: XrefItem[] }>(`/binaries/${sha}/xrefs?to=${addr}`),
   callgraph: (sha: string, root: Addr, depth: number) => get<{ nodes: { addr: Addr; name: string; import: boolean; root: boolean }[]; edges: { from: Addr; to: Addr }[] }>(`/binaries/${sha}/callgraph?${q({ root, depth })}`),
   resolve: (sha: string, query: string) => req<{ results: ResolveHit[] }>(`/binaries/${sha}/resolve?${q({ q: query })}`),
+  aiTask: (sha: string, task: string, addr?: Addr, selection?: string, fresh?: boolean) =>
+    req<AiTaskResult>(`/binaries/${sha}/ai/task`, { method: 'POST', body: JSON.stringify({ task, addr, selection, fresh }), headers: { 'content-type': 'application/json' } }),
+  aiUsage: () => req<AiUsage>('/ai/usage'),
+  setAiStatus: (sha: string, id: string, ai_status: 'accepted' | 'rejected') =>
+    req<unknown>(`/binaries/${sha}/annotations/${id}`, { method: 'PATCH', body: JSON.stringify({ ai_status }), headers: { 'content-type': 'application/json' } }),
+  verify: (sha: string, claims: unknown[]) =>
+    req<{ claims: CheckedClaim[] }>(`/binaries/${sha}/verify`, { method: 'POST', body: JSON.stringify({ claims }), headers: { 'content-type': 'application/json' } }),
   annotations: (sha: string) => req<{ items: Annotation[] }>(`/binaries/${sha}/annotations`),
   annotate: (sha: string, addr: Addr, kind: string, value: string) =>
     req<Annotation>(`/binaries/${sha}/annotations`, { method: 'POST', body: JSON.stringify({ addr, kind, value }), headers: { 'content-type': 'application/json' } }),

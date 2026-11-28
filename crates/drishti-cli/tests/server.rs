@@ -197,6 +197,30 @@ fn core_engine_decompiles_over_http() {
     )
     .expect("bad engine");
     assert_eq!(st, 400);
+    // AI off (P7.3 acceptance): an AI task says so with 503; everything
+    // else keeps working (decompile above, emulation and verification below).
+    let (st, _) =
+        http(port, "PUT", "/api/v1/settings", r#"{"ai.enabled": false}"#).expect("settings");
+    assert_eq!(st, 200);
+    let body = format!(r#"{{"task":"summarize_function","addr":"{addr}"}}"#);
+    let (st, resp) = http(
+        port,
+        "POST",
+        &format!("/api/v1/binaries/{sha}/ai/task"),
+        &body,
+    )
+    .expect("task");
+    assert_eq!(st, 503, "{resp}");
+    assert!(resp.contains("turned off"), "{resp}");
+    let (st, resp) = http(
+        port,
+        "POST",
+        &format!("/api/v1/binaries/{sha}/verify"),
+        &format!(r#"{{"claims":[{{"type":"loops_over","function":"{addr}"}}]}}"#),
+    )
+    .expect("verify");
+    assert_eq!(st, 200, "{resp}");
+    assert!(resp.contains("unverified"), "{resp}");
     // Emulation (P7.1): the corpus `dense(3)` returns 41.
     if file.ends_with("switches-arm64-O0") {
         let all = format!("/api/v1/binaries/{sha}/functions?limit=500");

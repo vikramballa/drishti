@@ -2,7 +2,7 @@
 // API keys are sent once to the Drishti server, which stores them with
 // owner-only permissions; the browser never gets them back.
 import { useEffect, useState } from 'preact/hooks';
-import { AiStatus, api, SecretKey, ToolInfo } from '../api';
+import { AiStatus, AiUsage, api, SecretKey, ToolInfo } from '../api';
 import { aiStatus } from '../components/Assistant';
 import { Icon } from '../components/Icon';
 import { useAsync } from '../components/hooks';
@@ -127,6 +127,7 @@ function AiSettings() {
           <button class={st.enabled ? 'on' : ''} disabled={busy} onClick={() => save({ 'ai.enabled': true })}>On</button>
           <button class={!st.enabled ? 'on' : ''} disabled={busy} onClick={() => save({ 'ai.enabled': false })}>Off</button>
         </div>
+        <AiSuggestionSettings />
       </section>
       {st.enabled && (
         <section class="card">
@@ -317,6 +318,33 @@ export function Settings() {
           {sec === 'about' && <About />}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Auto-accepting verified AI names, and what the AI has cost so far. */
+function AiSuggestionSettings() {
+  const [auto, setAuto] = useState<boolean | null>(null);
+  const [u, setU] = useState<AiUsage | null>(null);
+  useEffect(() => {
+    api.settings().then((v) => setAuto(v['ai.auto_accept_verified'] === true || v['ai.auto_accept_verified'] === 'true'), () => setAuto(false));
+    api.aiUsage().then(setU, () => {});
+  }, []);
+  const set = async (v: boolean) => {
+    try { await api.saveSettings({ 'ai.auto_accept_verified': v }); setAuto(v); } catch (e) { notify((e as Error).message, 'error'); }
+  };
+  return (
+    <div class="ai-settings">
+      <label class="check">
+        <input type="checkbox" checked={!!auto} disabled={auto === null} onChange={(e) => set((e.target as HTMLInputElement).checked)} />
+        Apply AI-suggested names automatically when their claims are verified (refuted ones never are)
+      </label>
+      {u && u.runs > 0 && (
+        <p class="small muted">
+          AI tasks so far: {u.runs} run{u.runs === 1 ? '' : 's'} ({u.cached} from cache) · {Math.round(u.input_tokens + u.output_tokens).toLocaleString()} tokens · ${u.cost_usd.toFixed(4)}
+          {u.by_model.some((m) => m.unpriced_runs > 0) ? ' (some models have no price set)' : ''}
+        </p>
+      )}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { layout } from '../components/layout';
 import { PanZoom } from '../components/PanZoom';
 import { binary, dataVersion, go, goAddr, route } from '../store';
 import { InsnRow } from './Code';
+import { AiPanel } from '../components/AiPanel';
 
 const ENGINES: [string, string][] = [['core', 'Drishti'], ['ghidra', 'Ghidra'], ['angr', 'angr'], ['radare2', 'radare2']];
 /** Line-map addresses come with or without `0x`; compare them normalised. */
@@ -38,6 +39,7 @@ function Split({ f }: { f: FunctionDetail }) {
   const [tick, setTick] = useState(0);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [from, setFrom] = useState<From>(null);
+  const [ai, setAi] = useState(false);
   const cRef = useRef<HTMLDivElement>(null);
   const aRef = useRef<HTMLDivElement>(null);
 
@@ -136,9 +138,10 @@ function Split({ f }: { f: FunctionDetail }) {
           <button onClick={() => go({ view: 'code', addr: f.entry })}>Listing</button>
           <button onClick={() => go({ view: 'graph', addr: f.entry })}>Graph</button>
           {sel.size > 0 && <button onClick={() => { setSel(new Set()); setFrom(null); }}>Clear selection</button>}
+          <button class={ai ? 'on' : ''} onClick={() => setAi(!ai)} title="Name, summary, variables, structures — each claim checked against the program">AI</button>
         </div>
       </div>
-      <div class="decomp-body">
+      <div class={`decomp-body${ai ? ' with-ai' : ''}`}>
         <section class="decomp-c" ref={cRef} aria-label="Decompiled code">
           {err && <p class="bad small pad">{err}</p>}
           {!d && !err && <div class="skeleton" style={{ margin: '12px', height: '160px' }} />}
@@ -180,6 +183,7 @@ function Split({ f }: { f: FunctionDetail }) {
           </div>
           <MiniCfg f={f} selBlocks={selBlocks} onPick={pickBlock} />
         </section>
+        {ai && <AiPanel sha={sha} addr={f.entry} selection={[...selLines].sort((a, b) => a - b).map((n) => lines[n - 1]).join('\n')} onClose={() => setAi(false)} />}
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api, Decompiled, FunctionDetail, FunctionIr, Insn } from '../api';
 import { Assistant } from '../components/Assistant';
+import { AiPanel } from '../components/AiPanel';
 import { Icon } from '../components/Icon';
 import { Term } from '../components/Term';
 import { useAsync } from '../components/hooks';
@@ -230,6 +231,7 @@ function IrView({ sha, f, sel, setSel }: { sha: string; f: FunctionDetail; sel: 
 function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel: string | null; setSel: (a: string) => void; showBytes: boolean }) {
   const sha = route.value.sha!;
   const [panel, setPanel] = useState(!isMobile.value);
+  const [ai, setAi] = useState(false);
   const [explain, setExplain] = useState(false);
   type View = 'asm' | 'ir' | 'c';
   const [view, setView] = useState<View>(() => { try { return (localStorage.getItem('drishti-codeview') as View) || 'asm'; } catch { return 'asm'; } });
@@ -260,6 +262,7 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
           <button onClick={() => go({ view: 'graph', addr: f.entry })}>Graph</button>
           <button onClick={() => go({ view: 'hex', addr: sel ?? f.entry })}>Hex</button>
           <button class={panel ? 'on' : ''} onClick={() => setPanel(!panel)}>Refs</button>
+          <button class={ai ? 'on' : ''} onClick={() => setAi(!ai)} title="Name, summary, variables, structures — each claim checked against the program">AI</button>
         </div>
       </div>
       <div class="code-body">
@@ -298,7 +301,8 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
             </div>
           )}
         </div>
-        {panel && (
+        {ai && <AiPanel sha={sha} addr={f.entry} onClose={() => setAi(false)} />}
+        {panel && !ai && (
           <aside class="refs">
             {sel && sel !== f.entry && xrefs.data && xrefs.data.items.length > 0 && (
               <section><h3>Xrefs to {sel}</h3>{xrefs.data.items.slice(0, 50).map((x) => <a onClick={() => goAddr(x.from)}>{x.from} <span class="muted">{x.kind} {x.function?.name ?? ''}</span></a>)}</section>

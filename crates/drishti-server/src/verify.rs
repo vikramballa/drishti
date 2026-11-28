@@ -174,10 +174,15 @@ impl Ctx<'_> {
         match c {
             Claim::CallsImport { import, .. } | Claim::CallsFunction { target: import, .. } => {
                 let want = norm(import);
-                let hit = f
-                    .calls
-                    .iter()
-                    .find(|t| self.target_names(**t).contains(&want));
+                // A target given by address matches that call target, not
+                // just a name.
+                let by_addr = import
+                    .trim()
+                    .strip_prefix("0x")
+                    .and_then(|h| u64::from_str_radix(h, 16).ok());
+                let hit = f.calls.iter().find(|t| {
+                    by_addr.is_some_and(|a| **t == a) || self.target_names(**t).contains(&want)
+                });
                 match hit {
                     Some(t) => (Verified, format!("{} calls {import} ({t:#x}).", f.name)),
                     None => {

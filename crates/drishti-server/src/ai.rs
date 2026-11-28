@@ -231,7 +231,7 @@ pub async fn cloud_models(st: &Shared, c: &Cloud) -> Result<Vec<String>, String>
     Ok(ids)
 }
 
-fn cloud_http_error(c: &Cloud, code: u16, body: &[u8]) -> String {
+pub(crate) fn cloud_http_error(c: &Cloud, code: u16, body: &[u8]) -> String {
     let msg = serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|v| {
@@ -306,7 +306,7 @@ pub fn is_loopback(url: &str) -> bool {
     })
 }
 
-async fn send(
+pub(crate) async fn send(
     url: &str,
     method: &str,
     path: &str,
@@ -346,7 +346,7 @@ async fn send(
         .map_err(|e| e.to_string())
 }
 
-async fn read_all(resp: hyper::Response<hyper::body::Incoming>, cap: usize) -> Vec<u8> {
+pub(crate) async fn read_all(resp: hyper::Response<hyper::body::Incoming>, cap: usize) -> Vec<u8> {
     let mut body = resp.into_body();
     let mut out = Vec::new();
     while let Some(Ok(f)) = body.frame().await {
@@ -561,7 +561,7 @@ fn number_facts(facts: &str) -> (String, Vec<String>) {
 }
 
 /// Facts the model sees for a file (and optionally one function).
-async fn build_facts(st: &Shared, sha: &str, addr: Option<&str>) -> R<String> {
+pub(crate) async fn build_facts(st: &Shared, sha: &str, addr: Option<&str>) -> R<String> {
     let s = session(st, sha).await?;
     let mut facts = {
         let (st2, s2, sha2) = (st.clone(), s.clone(), sha.to_string());
@@ -808,7 +808,7 @@ impl crate::claims::Evidence for SessionEvidence<'_> {
     }
 }
 
-enum Route {
+pub enum Route {
     Local {
         cfg: AiConfig,
         model: String,
@@ -820,7 +820,7 @@ enum Route {
     },
 }
 
-async fn route(st: &Shared, sha: &str) -> R<Route> {
+pub(crate) async fn route(st: &Shared, sha: &str) -> R<Route> {
     let unavailable = |m: String| ApiError(StatusCode::SERVICE_UNAVAILABLE, m);
     let cfg = config(st);
     if !cfg.enabled {

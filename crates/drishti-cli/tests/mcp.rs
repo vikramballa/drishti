@@ -129,6 +129,11 @@ fn mcp_stdio_round_trip() {
         "function",
         "decompile",
         "emulate",
+        "file_info",
+        "xrefs_from",
+        "compare_engines",
+        "verify_claim",
+        "ai_task",
         "disassemble",
         "xrefs_to",
         "strings",
@@ -205,6 +210,39 @@ fn mcp_stdio_round_trip() {
         let v: Value = serde_json::from_str(&text).expect("json outcome");
         assert_eq!(v["status"]["kind"], "returned", "{v}");
         assert_eq!(v["ret"], 8080, "{v}");
+    }
+
+    // file_info / xrefs_from / verify_claim (P7.6).
+    let (err, text) = m.tool(13, "file_info", json!({"path": path}));
+    assert!(!err, "{text}");
+    let fi: Value = serde_json::from_str(&text).expect("file_info json");
+    assert!(fi["functions"].as_u64().unwrap_or(0) > 0, "{fi}");
+    let (err, text) = m.tool(14, "xrefs_from", json!({"path": path, "addr": addr}));
+    assert!(!err && text.contains("reference(s) from"), "{text}");
+    if bin.ends_with("netclient") {
+        let (err, text) = m.tool(
+            15,
+            "verify_claim",
+            json!({"path": path, "claims": [
+                {"type": "calls_function", "function": "usage", "target": "fatal"},
+                {"type": "calls_import", "function": "usage", "import": "socket"},
+                {"type": "returns_constant", "function": "parse_port", "value": 443}
+            ]}),
+        );
+        assert!(!err, "{text}");
+        let v: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(v[0]["status"], "verified", "{v}");
+        assert_eq!(v[1]["status"], "refuted", "{v}");
+        assert_eq!(v[2]["status"], "refuted", "{v}");
+        // compare_engines: Drishti's own decompiler always answers.
+        let (err, text) = m.tool(
+            16,
+            "compare_engines",
+            json!({"path": path, "addr": addr, "wait_s": 1}),
+        );
+        assert!(!err, "{text}");
+        let v: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(v["engines"]["core"]["status"], "done", "{v}");
     }
 
     // The data-collection inventory runs and reports in plain words.
@@ -304,4 +342,70 @@ fn mcp_stdio_round_trip() {
     assert!(!err && text.contains(&addr), "{text}");
     drop(m);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MCP over HTTP (`drishti mcp --http PORT`): initialize, list, call, and
+/// a foreign browser origin is refused (P7.6).
+#[test]
+fn mcp_http_transport() {
+    use std::io::{Read, Write};
+    let dir = tmpdir("http");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .expect("port");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_drishti"))
+        .args(["mcp", "--http", &port.to_string(), "--data"])
+        .arg(dir.join("data"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn");
+    let post = |body: &str, origin: Option<&str>| -> Option<(u16, String)> {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        let o = origin
+            .map(|o| format!("Origin: {o}\r\n"))
+            .unwrap_or_default();
+        write!(
+            s,
+            "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{o}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .ok()?;
+        let mut r = String::new();
+        s.read_to_string(&mut r).ok()?;
+        let code = r.split_whitespace().nth(1)?.parse().ok()?;
+        Some((code, r.split("\r\n\r\n").nth(1).unwrap_or("").to_string()))
+    };
+    let t0 = std::time::Instant::now();
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+    let (code, body) = loop {
+        if let Some(x) = post(init, None) {
+            break x;
+        }
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(20),
+            "server did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(code, 200, "{body}");
+    assert!(body.contains("drishti"), "{body}");
+    let (code, body) =
+        post(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, None).expect("list");
+    assert_eq!(code, 200);
+    assert!(
+        body.contains("verify_claim") && body.contains("emulate"),
+        "{body}"
+    );
+    let (code, _) = post(
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        None,
+    )
+    .expect("notify");
+    assert_eq!(code, 202);
+    let (code, _) = post(init, Some("https://evil.example")).expect("origin");
+    assert_eq!(code, 403, "a foreign origin is refused");
+    let _ = child.kill();
+    let _ = child.wait();
 }

@@ -204,6 +204,13 @@ async function decompilerTab(page: Page) {
   // The right pane toggles to the IR.
   await page.getByRole('tablist', { name: 'Right pane' }).getByRole('tab', { name: 'IR' }).click();
   await expect(page.locator('.decomp-listing .ir-grp').first()).toBeVisible();
+  // The AI panel opens with its tasks (no model is asked here).
+  await page.locator('.code-head').getByRole('button', { name: 'AI', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: 'AI suggestions' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Suggest a name' })).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Explain selected lines' })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Close' }).click();
   await expectNoHorizontalScroll(page);
 }
 

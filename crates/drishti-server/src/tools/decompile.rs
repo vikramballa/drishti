@@ -36,9 +36,9 @@ pub(super) const FULL_ANALYSIS_MAX: u64 = 12 << 20;
 
 #[derive(Deserialize)]
 pub struct DecompQ {
-    addr: String,
+    pub addr: String,
     #[serde(default)]
-    engine: Option<String>,
+    pub engine: Option<String>,
 }
 
 fn script_dir(st: &Shared) -> Result<PathBuf, String> {

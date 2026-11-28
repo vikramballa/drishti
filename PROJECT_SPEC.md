@@ -1057,12 +1057,12 @@ Acceptance:
 ### Phase 7 — AI layer, verifier and MCP server (4–6 weeks)
 
 Tasks:
-- [ ] Provider abstraction (Anthropic, OpenAI-compatible local, Null).
-- [ ] Tasks (7.10) with prompts, Pydantic schemas, caching, cost tracking.
-- [ ] Verifier for all structured claim types; emulation service (7.9).
-- [ ] AI panel in the UI with badges and accept/reject.
-- [ ] MCP server with all v1 tools; documented setup for Claude Code.
-- [ ] Optional experiment: fine-tune a small local model for function/variable naming using corpus pairs (debug vs stripped builds) and compare against the cloud model.
+- [x] Provider abstraction (Anthropic, OpenAI-compatible local, Null). (2026-11-28, `llm.rs`, DECISIONS #131)
+- [x] Tasks (7.10) with prompts, schemas, caching, cost tracking. (2026-11-28, Rust + validated JSON instead of Pydantic, `tasks.rs`, DECISIONS #132)
+- [x] Verifier for all structured claim types; emulation service (7.9). (2026-11-28, `verify.rs`, `drishti-emu` on the IR interpreter, DECISIONS #129–130)
+- [x] AI panel in the UI with badges and accept/reject. (2026-11-28, DECISIONS #133)
+- [x] MCP server with all v1 tools; documented setup for Claude Code. (2026-11-28, stdio + HTTP, DECISIONS #134)
+- [ ] Optional experiment (not done): fine-tune a small local model for function/variable naming using corpus pairs (debug vs stripped builds) and compare against the cloud model.
 
 Acceptance:
 - AI disabled → every non-AI feature still works.

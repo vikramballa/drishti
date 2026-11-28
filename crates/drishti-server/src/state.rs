@@ -274,6 +274,7 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-2000;",
     )?;
     c.execute_batch(include_str!("../../../migrations/0001_init.sql"))?;
+    c.execute_batch(include_str!("../../../migrations/0002_ai.sql"))?;
     Ok(c)
 }
 

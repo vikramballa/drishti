@@ -65,6 +65,36 @@ fn tools() -> Value {
             &["path"]
         ),
         tool(
+            "file_info",
+            "Format, architecture, entry point, sections (with permissions and entropy), import/export/symbol counts, whether it is stripped, and the number of functions found.",
+            json!({"path": path}),
+            &["path"]
+        ),
+        tool(
+            "xrefs_from",
+            "What the code at an address (or the whole function containing it, with `function: true`) refers to: call targets, jumps, data and string addresses.",
+            json!({"path": path, "addr": addr, "function": {"type": "boolean", "default": true}}),
+            &["path", "addr"]
+        ),
+        tool(
+            "compare_engines",
+            "One function decompiled by every engine — Drishti's own and each installed external engine (Ghidra, angr, radare2) — with lines, gotos, the calls each mentions and their agreement with Drishti's output. External engines run sandboxed; waits up to `wait_s` (default 120) for them.",
+            json!({"path": path, "addr": addr, "wait_s": {"type": "integer", "default": 120}}),
+            &["path", "addr"]
+        ),
+        tool(
+            "verify_claim",
+            "Check structured claims against the program: calls_import / calls_function (call targets), references_string (string xrefs), returns_constant (by emulating from several argument states), field_offset (by emulating with a buffer argument). Each comes back verified, refuted or unverified with the evidence.",
+            json!({"path": path, "claims": {"type": "array", "items": {"type": "object"}, "description": "e.g. {\"type\": \"calls_import\", \"function\": \"0x100003f20\", \"import\": \"connect\"}"}}),
+            &["path", "claims"]
+        ),
+        tool(
+            "ai_task",
+            "Ask the configured AI model (Settings → AI; local Ollama by default) for one of: name_function, name_variables, summarize_function, explain_selection (give `selection`), suggest_types, triage_report. The answer comes with its claims already verified; a proposed function name is filed as a pending AI annotation. Cached by (prompt, input, model).",
+            json!({"path": path, "task": {"type": "string"}, "addr": addr, "selection": {"type": "string"}}),
+            &["path", "task"]
+        ),
+        tool(
             "emulate",
             "Run one function on Drishti's IR interpreter (never natively) with the given arguments and report what it returns, the calls it makes (C-library imports are modelled; an unmodelled import stops the run and is named) and what it prints. Arguments: integers (443, \"0x1f\", -1) or strings (\"\\\"8080\\\"\" — a quoted string is passed as a pointer to a copy). Limits: max_insns (default 10,000,000), 256 MB, 30 s.",
             json!({"path": path, "addr": addr, "name": {"type": "string", "description": "Function name, e.g. parse_port"},
@@ -605,6 +635,38 @@ impl Server {
             return Ok(serde_json::to_string_pretty(&e)?);
         }
         let data_dir = self.data_dir.clone();
+        let opt_addr = a
+            .get("addr")
+            .and_then(Value::as_str)
+            .and_then(Addr::parse)
+            .map(|x| x.0);
+        if name == "compare_engines" {
+            let at = opt_addr.context("missing or invalid `addr`")?;
+            let wait = a
+                .get("wait_s")
+                .and_then(Value::as_u64)
+                .unwrap_or(120)
+                .min(900);
+            let v = drishti_server::compare_cli(
+                &data_dir,
+                &resolve(&path),
+                at,
+                std::time::Duration::from_secs(wait),
+            )?;
+            return Ok(serde_json::to_string_pretty(&v)?);
+        }
+        if name == "ai_task" {
+            let task = a
+                .get("task")
+                .and_then(Value::as_str)
+                .context("missing `task`")?;
+            let sel = a
+                .get("selection")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let v = drishti_server::ai_task_cli(&data_dir, &resolve(&path), task, opt_addr, sel)?;
+            return Ok(serde_json::to_string_pretty(&v)?);
+        }
         let addr = || -> Result<u64> {
             a.get("addr")
                 .and_then(Value::as_str)
@@ -828,6 +890,75 @@ impl Server {
                     s += &format!("// warning: {w}\n");
                 }
                 s
+            }
+            "file_info" => {
+                let img = &l.img;
+                let sections: Vec<Value> = img
+                    .sections
+                    .iter()
+                    .map(|s| json!({"name": s.name, "addr": Addr(s.vaddr.0), "size": s.vsize, "perms": s.perms, "entropy": s.entropy}))
+                    .collect();
+                serde_json::to_string_pretty(&json!({
+                    "file": l.name, "sha256": l.sha, "size": l.blob.as_ref().as_ref().len(),
+                    "format": img.format, "arch": img.arch, "bits": img.bits, "platform": img.platform,
+                    "entry_point": img.entry.map(Addr), "image_base": Addr(img.image_base),
+                    "stripped": img.is_stripped,
+                    "imports": img.imports.len(), "exports": img.exports.len(), "symbols": img.symbols.len(),
+                    "functions": l.analysis.functions.len(), "strings": l.strings.len(),
+                    "sections": sections,
+                }))?
+            }
+            "xrefs_from" => {
+                let at = addr()?;
+                let whole = a.get("function").and_then(Value::as_bool).unwrap_or(true);
+                let ranges: Vec<(u64, u64)> = match l
+                    .analysis
+                    .function_containing(at)
+                    .or_else(|| l.analysis.function_at(at))
+                {
+                    Some(f) if whole => f.ranges.to_vec(),
+                    _ => vec![(at, at + 16)],
+                };
+                let mut s = String::new();
+                let mut n = 0;
+                for (lo, hi) in ranges {
+                    for x in l.analysis.xrefs_from(lo, hi) {
+                        n += 1;
+                        if n > 400 {
+                            continue;
+                        }
+                        let what = namer(x.to)
+                            .or_else(|| {
+                                l.strings
+                                    .binary_search_by_key(&x.to, |s| s.addr.0)
+                                    .ok()
+                                    .map(|i| {
+                                        format!(
+                                            "\"{}\"",
+                                            l.strings[i].value.chars().take(80).collect::<String>()
+                                        )
+                                    })
+                            })
+                            .unwrap_or_default();
+                        s += &format!("{} → {}  {:?}  {what}\n", Addr(x.from), Addr(x.to), x.kind);
+                    }
+                }
+                format!("{n} reference(s) from {}\n{s}", Addr(at))
+            }
+            "verify_claim" => {
+                let claims = a
+                    .get("claims")
+                    .and_then(Value::as_array)
+                    .context("`claims` must be an array")?;
+                let renames = drishti_server::state::renames_offline(&data_dir, &l.sha);
+                let ctx = drishti_server::verify::Ctx {
+                    img: &l.img,
+                    analysis: &l.analysis,
+                    strings: &l.strings,
+                    renames: &renames,
+                };
+                let out: Vec<_> = claims.iter().take(64).map(|c| ctx.check(c)).collect();
+                serde_json::to_string_pretty(&out)?
             }
             "emulate" => {
                 let entry = match a.get("name").and_then(Value::as_str) {
@@ -1277,6 +1408,53 @@ impl Server {
     }
 }
 
+/// One JSON-RPC message → its reply (`None` for a notification). Shared by
+/// the stdio and HTTP transports.
+fn handle(srv: &mut Server, msg: &Value) -> Option<Value> {
+    let id = msg.get("id").cloned()?; // notification
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let result: Result<Value, (i64, String)> = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "drishti", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "Static reverse-engineering tools. Start with open_binary, then list_functions / function / decompile / strings / xrefs_to. Addresses are hex strings. Input files are never executed natively; `emulate` runs one function on Drishti's IR interpreter. AI answers come with claims checked by `verify_claim`.",
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            // A panic inside analysis must not kill the session.
+            let r =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| srv.call(name, &args)));
+            Ok(match r {
+                Ok(Ok(text)) => {
+                    json!({"content": [{"type": "text", "text": text}], "isError": false})
+                }
+                Ok(Err(e)) => {
+                    json!({"content": [{"type": "text", "text": format!("error: {e:#}")}], "isError": true})
+                }
+                Err(_) => {
+                    json!({"content": [{"type": "text", "text": "internal error while analysing this input"}], "isError": true})
+                }
+            })
+        }
+        _ => Err((-32601, format!("method not found: {method}"))),
+    };
+    Some(match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err((code, message)) => {
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+        }
+    })
+}
+
+fn parse_error() -> Value {
+    json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}})
+}
+
 pub fn run(data_dir: &Path) -> Result<()> {
     let mut srv = Server {
         data_dir: data_dir.to_path_buf(),
@@ -1289,58 +1467,115 @@ pub fn run(data_dir: &Path) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            writeln!(
-                out,
-                "{}",
-                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}})
-            )?;
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(&mut srv, &msg),
+            Err(_) => Some(parse_error()),
+        };
+        if let Some(r) = reply {
+            writeln!(out, "{r}")?;
             out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// MCP over HTTP (the "streamable HTTP" transport, request/response form):
+/// `POST /mcp` with one JSON-RPC message (or a batch) → `application/json`
+/// reply; notifications get `202 Accepted`. Listens on loopback only; when
+/// `DRISHTI_TOKEN` is set every request needs `Authorization: Bearer
+/// <token>`. Requests are handled one at a time (the same session cache as
+/// stdio).
+pub fn run_http(data_dir: &Path, port: u16) -> Result<()> {
+    use std::io::{BufRead, BufReader, Read};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .with_context(|| format!("cannot listen on 127.0.0.1:{port}"))?;
+    eprintln!("drishti MCP over HTTP: http://127.0.0.1:{port}/mcp");
+    let token = std::env::var("DRISHTI_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty());
+    let mut srv = Server {
+        data_dir: data_dir.to_path_buf(),
+        cache: Vec::new(),
+    };
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+        let mut reader = BufReader::new(match stream.try_clone() {
+            Ok(s) => s,
+            Err(_) => continue,
+        });
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).is_err() {
             continue;
+        }
+        let mut len = 0usize;
+        let mut auth = String::new();
+        let mut origin = String::new();
+        loop {
+            let mut h = String::new();
+            if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                break;
+            }
+            let lower = h.to_ascii_lowercase();
+            if let Some(v) = lower.strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap_or(0);
+            } else if lower.starts_with("authorization:") {
+                auth = h["authorization:".len()..].trim().to_string();
+            } else if let Some(v) = lower.strip_prefix("origin:") {
+                origin = v.trim().to_string();
+            }
+        }
+        let respond = |s: &mut std::net::TcpStream, code: &str, body: &str| {
+            let _ = write!(
+                s,
+                "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
         };
-        let Some(id) = msg.get("id").cloned() else {
+        let mut parts = request_line.split_whitespace();
+        let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if path != "/mcp" {
+            respond(&mut stream, "404 Not Found", "{}");
             continue;
-        }; // notification
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-        let params = msg.get("params").cloned().unwrap_or(Value::Null);
-        let result: Result<Value, (i64, String)> = match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "drishti", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Static reverse-engineering tools. Start with open_binary, then list_functions / function / strings / xrefs_to. Addresses are hex strings. Input files are never executed.",
-            })),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools()})),
-            "tools/call" => {
-                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                // A panic inside analysis must not kill the session.
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    srv.call(name, &args)
-                }));
-                Ok(match r {
-                    Ok(Ok(text)) => {
-                        json!({"content": [{"type": "text", "text": text}], "isError": false})
-                    }
-                    Ok(Err(e)) => {
-                        json!({"content": [{"type": "text", "text": format!("error: {e:#}")}], "isError": true})
-                    }
-                    Err(_) => {
-                        json!({"content": [{"type": "text", "text": "internal error while analysing this input"}], "isError": true})
-                    }
-                })
+        }
+        // DNS-rebinding guard: browsers send an Origin; only local pages
+        // may talk to this server.
+        if !origin.is_empty()
+            && !(origin.starts_with("http://127.0.0.1") || origin.starts_with("http://localhost"))
+        {
+            respond(&mut stream, "403 Forbidden", "{}");
+            continue;
+        }
+        if let Some(t) = &token
+            && auth != format!("Bearer {t}")
+        {
+            respond(&mut stream, "401 Unauthorized", "{}");
+            continue;
+        }
+        if method != "POST" {
+            respond(&mut stream, "405 Method Not Allowed", "{}");
+            continue;
+        }
+        if len > 4 << 20 {
+            respond(&mut stream, "413 Payload Too Large", "{}");
+            continue;
+        }
+        let mut body = vec![0u8; len];
+        if reader.read_exact(&mut body).is_err() {
+            continue;
+        }
+        let reply = match serde_json::from_slice::<Value>(&body) {
+            Ok(Value::Array(batch)) => {
+                let r: Vec<Value> = batch.iter().filter_map(|m| handle(&mut srv, m)).collect();
+                (!r.is_empty()).then_some(Value::Array(r))
             }
-            _ => Err((-32601, format!("method not found: {method}"))),
+            Ok(msg) => handle(&mut srv, &msg),
+            Err(_) => Some(parse_error()),
         };
-        let reply = match result {
-            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err((code, message)) => {
-                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-            }
-        };
-        writeln!(out, "{reply}")?;
-        out.flush()?;
+        match reply {
+            Some(r) => respond(&mut stream, "200 OK", &r.to_string()),
+            None => respond(&mut stream, "202 Accepted", ""),
+        }
     }
     Ok(())
 }

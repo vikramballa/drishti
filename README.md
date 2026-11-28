@@ -100,7 +100,16 @@ Phones get a single-pane layout with a bottom tab bar. The UI can be installed a
 claude mcp add drishti -- drishti mcp      # after `make install`
 ```
 
-Claude then has tools to open a binary, list and read functions, follow cross-references, search strings and bytes, and save renames and comments that also appear in the UI.
+Claude then has tools to open a binary, list and read functions, decompile them (`decompile`), compare every installed decompiler on one function (`compare_engines`), run a function on Drishti's IR interpreter with chosen arguments (`emulate` — never natively), check claims against the program (`verify_claim`), ask the configured AI for a name, summary, variable names or structures (`ai_task`, claims verified), follow cross-references both ways, search strings and bytes, and save renames and comments that also appear in the UI.
+
+Over HTTP instead of stdio (loopback only; `DRISHTI_TOKEN` is required as a bearer token when set):
+
+```sh
+drishti mcp --http 7879
+claude mcp add --transport http drishti http://127.0.0.1:7879/mcp
+```
+
+A typical session: "open ~/Downloads/tool, list its functions, decompile `main`, compare the engines on it, then rename `sub_100003f20` to `parse_config`" — the rename shows in the UI.
 
 ## Server mode
 

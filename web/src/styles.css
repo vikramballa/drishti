@@ -1025,3 +1025,27 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border: 1px solid var(--line2); 
   .decomp-c { border-right: none; border-bottom: 1px solid var(--line); max-height: 55vh; }
   .decomp-listing { max-height: 45vh; }
 }
+
+/* AI suggestions panel (P7.5): claims with verifier badges. */
+.decomp-body.with-ai { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(280px, 340px); }
+.ai-panel { overflow: auto; padding: 10px 14px 30px; border-left: 1px solid var(--line); min-width: 280px; max-width: 380px; font-size: 13.5px; }
+.code-body > .ai-panel { flex: none; width: 340px; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-head h3 { margin: 4px 0; }
+.ai-tasks { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.ai-tasks button { font-size: 12.5px; }
+.ai-result p { margin: 8px 0; }
+.ai-decide { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.ai-claims { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.ai-claim { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: baseline; }
+.ai-claim .ai-reason { grid-column: 2; }
+.ai-badge { font: 600 10.5px/1.6 var(--mono); padding: 0 6px; border-radius: 4px; letter-spacing: .03em; }
+.ai-badge.verified { background: color-mix(in srgb, var(--ok, #1a7f37) 18%, transparent); color: var(--ok, #1a7f37); }
+.ai-badge.refuted { background: color-mix(in srgb, var(--bad, #cf222e) 18%, transparent); color: var(--bad, #cf222e); }
+.ai-badge.unverified { background: var(--panel2); color: var(--muted); }
+.ai-table td { padding: 1px 6px; }
+.ai-struct { margin: 6px 0; }
+@media (max-width: 900px) {
+  .decomp-body.with-ai { grid-template-columns: 1fr; }
+  .ai-panel { max-width: none; border-left: none; border-top: 1px solid var(--line); }
+}

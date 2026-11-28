@@ -77,6 +77,20 @@ fn every_claim_type_is_checked_both_ways() {
                 Refuted,
                 "{file}"
             );
+            // A target named by its address.
+            if let Some(fa) = ctx
+                .analysis
+                .functions
+                .iter()
+                .find(|f| f.name.trim_start_matches('_') == "fatal")
+                .map(|f| format!("{:#x}", f.entry))
+            {
+                assert_eq!(
+                    c(json!({"type": "calls_function", "function": "usage", "target": fa})),
+                    Verified,
+                    "{file}"
+                );
+            }
             assert_eq!(
                 c(
                     json!({"type": "references_string", "function": "usage", "value": "host [port]"})

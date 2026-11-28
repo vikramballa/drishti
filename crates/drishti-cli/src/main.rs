@@ -185,6 +185,10 @@ enum Cmd {
     Mcp {
         #[arg(long)]
         data: Option<PathBuf>,
+        /// Serve MCP over HTTP on 127.0.0.1:PORT (`POST /mcp`) instead of
+        /// stdio. `DRISHTI_TOKEN` (if set) is required as a bearer token.
+        #[arg(long)]
+        http: Option<u16>,
     },
     /// Shred an app bundle: unpack a .app directory or .ipa, show its
     /// executable, embedded frameworks, app extensions, third-party SDKs,
@@ -1401,7 +1405,13 @@ fn main() -> Result<()> {
                 data_dir: data,
             })?;
         }
-        Cmd::Mcp { data } => mcp::run(&data.unwrap_or_else(drishti_server::default_data_dir))?,
+        Cmd::Mcp { data, http } => {
+            let d = data.unwrap_or_else(drishti_server::default_data_dir);
+            match http {
+                Some(port) => mcp::run_http(&d, port)?,
+                None => mcp::run(&d)?,
+            }
+        }
         Cmd::App { path, json } => {
             let report = drishti_bundle::analyze(&path)
                 .with_context(|| format!("shredding {}", path.display()))?;
