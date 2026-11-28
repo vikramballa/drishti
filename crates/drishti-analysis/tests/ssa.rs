@@ -326,3 +326,85 @@ fn entry_block_is_the_dominator_root() {
         assert!(dom.num[b] != NONE, "every block is reachable");
     }
 }
+
+/// Regression (2026-11-23): leaving a dominator-tree child must pop only the
+/// versions *that child* pushed. The renamer used to pop as many entries as
+/// the child defined from *every* variable's stack, so a sibling saw an older
+/// version — still dominating, so the verifier stayed quiet, but the wrong
+/// value. Here bb1 defines x1 only; bb2 must still read bb0's x0.
+#[test]
+fn rename_pops_only_what_a_block_pushed() {
+    let a64 = drishti_ir::Arch::Aarch64;
+    let x1 = a64.reg("x1").expect("x1");
+    let x2 = a64.reg("x2").expect("x2");
+    let mut blocks = vec![
+        bb(
+            0x3000,
+            vec![copy(0x3000, 7), cond_branch(0x3004, 0x3020)],
+            vec![1, 2],
+        ),
+        bb(
+            0x3010,
+            vec![Insn::new(
+                0x3010,
+                Op::Copy {
+                    dst: Place::reg(x1),
+                    a: Var::con(9, 64),
+                },
+            )],
+            vec![3],
+        ),
+        bb(
+            0x3020,
+            vec![Insn::new(
+                0x3020,
+                Op::Copy {
+                    dst: Place::reg(x2),
+                    a: Var::reg(x0()),
+                },
+            )],
+            vec![3],
+        ),
+        bb(0x3030, vec![ret(0x3030)], vec![]),
+    ];
+    for i in 0..blocks.len() {
+        let succs = blocks[i].succs.clone();
+        for t in succs {
+            blocks[t].preds.push(i);
+        }
+    }
+    let cfg = Cfg { entry: 0, blocks };
+    let dom = Dom::compute(&cfg);
+    let f = ssa::SsaFn::build("t", &cfg, &dom);
+    assert!(ssa::verify(&f).is_empty());
+    // The value bb0 gave x0.
+    let x0_def = f.blocks[0]
+        .insns
+        .iter()
+        .find_map(|op| match op {
+            ssa::SsaOp::Copy {
+                dst,
+                a: ssa::Operand::C(7),
+            } => Some(dst.v),
+            _ => None,
+        })
+        .expect("x0 = 7 in bb0");
+    let read = f.blocks[2]
+        .insns
+        .iter()
+        .find_map(|op| match op {
+            ssa::SsaOp::Copy { a, .. } => Some(*a),
+            _ => None,
+        })
+        .expect("x2 = x0 in bb2");
+    assert_eq!(
+        read,
+        ssa::Operand::V(x0_def),
+        "bb2 must read bb0's x0\n{}",
+        f.text()
+    );
+    // Every op keeps its machine address.
+    for b in &f.blocks {
+        assert_eq!(b.insns.len(), b.addrs.len());
+    }
+}

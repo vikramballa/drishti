@@ -98,8 +98,54 @@ pub fn lift(instr: &Instruction, pc: u64, out: &mut Vec<Insn>) -> Lifted {
         None => {
             let class = class_of(instr.mnemonic());
             out.push(Insn::new(pc, Op::intrinsic(class, Vec::new(), None)));
+            clobber(instr, pc, out);
             Lifted::Intrinsic(class)
         }
+    }
+}
+
+/// An instruction without semantics still writes what it writes: every
+/// general register and flag it may change becomes undefined, so later code
+/// never sees the old value as if nothing happened (a `rol` left out made a
+/// hash function look like it skipped the rotate). The stack and instruction
+/// pointers are kept: an unknown instruction that moved them would make the
+/// rest of the function unreadable anyway.
+fn clobber(instr: &Instruction, pc: u64, out: &mut Vec<Insn>) {
+    use iced_x86::{InstructionInfoFactory, OpAccess, RflagsBits};
+    let mut regs: Vec<RegId> = Vec::new();
+    let mut f = InstructionInfoFactory::new();
+    for u in f.info(instr).used_registers() {
+        if matches!(
+            u.access(),
+            OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite
+        ) && let Some((id, _)) = reg_of(u.register())
+            && id != RSP
+            && id != RIP
+            && !regs.contains(&id)
+        {
+            regs.push(id);
+        }
+    }
+    let fl = instr.rflags_modified();
+    for (bit, id) in [
+        (RflagsBits::CF, CF),
+        (RflagsBits::PF, PF),
+        (RflagsBits::AF, AF),
+        (RflagsBits::ZF, ZF),
+        (RflagsBits::SF, SF),
+        (RflagsBits::OF, OF),
+    ] {
+        if fl & bit != 0 {
+            regs.push(id);
+        }
+    }
+    for id in regs {
+        out.push(Insn::new(
+            pc,
+            Op::Undef {
+                dst: Place::reg(id),
+            },
+        ));
     }
 }
 
@@ -108,9 +154,9 @@ pub fn class_of(m: Mnemonic) -> &'static str {
     use Mnemonic::*;
     match m {
         Add | Adc | Sub | Sbb | And | Or | Xor | Not | Neg | Inc | Dec | Imul | Mul | Div
-        | Idiv | Shl | Shr | Sar | Cmp | Test | Mov | Movzx | Movsx | Movsxd | Lea | Push | Pop
-        | Leave | Jmp | Call | Ret | Nop | Xchg | Cmovb | Cmove | Cmovne | Sete | Setne | Cdq
-        | Cdqe | Cwd | Cwde | Cqo | Endbr64 => "x86.core",
+        | Idiv | Shl | Shr | Sar | Rol | Ror | Cmp | Test | Mov | Movzx | Movsx | Movsxd | Lea
+        | Push | Pop | Leave | Jmp | Call | Ret | Nop | Xchg | Cmovb | Cmove | Cmovne | Sete
+        | Setne | Cdq | Cdqe | Cwd | Cwde | Cqo | Endbr64 => "x86.core",
         _ => "x86.other",
     }
 }
@@ -559,6 +605,48 @@ impl L<'_> {
                 }
                 self.set_szp(&r, w);
             }
+            Rol | Ror => {
+                // rol a, c = (a << c') | (a >> ((w - c') & (w - 1))) with
+                // c' = (count & 31|63) & (w - 1): the second shift is 0 when
+                // c' is 0, so the formula is exact for every count.
+                let a = self.read(instr, 0, w);
+                let src = self.tmp(w);
+                self.copy(src, a);
+                let srcv = Var::from(src);
+                let raw = if instr.op_count() < 2 {
+                    Var::con(1, 8)
+                } else {
+                    self.read(instr, 1, 8)
+                };
+                let cmask = if w == 64 { 63u128 } else { 31u128 };
+                let c0 = self.bin(BinOp::And, raw, Var::con(cmask, 8), 8);
+                let c8 = self.bin(BinOp::And, c0, Var::con(u128::from(w - 1), 8), 8);
+                let cw = self.tmp(w);
+                self.op(Op::Zext { dst: cw, a: c8 });
+                let c = Var::from(cw);
+                let back0 = self.bin(BinOp::Sub, Var::con(u128::from(w), w), c.clone(), w);
+                let back = self.bin(BinOp::And, back0, Var::con(u128::from(w - 1), w), w);
+                let (l, r) = if m == Rol {
+                    (BinOp::Shl, BinOp::Lshr)
+                } else {
+                    (BinOp::Lshr, BinOp::Shl)
+                };
+                let hi = self.bin(l, srcv.clone(), c, w);
+                let lo = self.bin(r, srcv, back, w);
+                let res = self.bin(BinOp::Or, hi, lo, w);
+                self.write(instr, 0, w, res.clone());
+                // CF: the bit rotated into the low (rol) / high (ror) end.
+                // (A zero count leaves the flags alone; not tracked here.)
+                let cf = if m == Rol {
+                    self.extract(res, 0, 1)
+                } else {
+                    self.extract(res, w - 1, w)
+                };
+                self.copy(Place::reg(CF), cf);
+                self.op(Op::Undef {
+                    dst: Place::reg(OF),
+                });
+            }
             Cmp => {
                 let a = self.read(instr, 0, w);
                 let b = self.read(instr, 1, w);
@@ -638,7 +726,8 @@ impl L<'_> {
                 if instr.op_count() == 1
                     && matches!(instr.op_kind(0), OpKind::Register | OpKind::Memory)
                 {
-                    let t = self.read(instr, 0, 8);
+                    // Widths are in bits: the target is a full 64-bit address.
+                    let t = self.read(instr, 0, 64);
                     self.op(Op::BranchInd { target: t });
                 } else {
                     self.op(Op::Branch {
@@ -652,7 +741,7 @@ impl L<'_> {
                 let target = if instr.op_count() == 1
                     && matches!(instr.op_kind(0), OpKind::Register | OpKind::Memory)
                 {
-                    Some(self.read(instr, 0, 8))
+                    Some(self.read(instr, 0, 64))
                 } else {
                     None
                 };
@@ -786,6 +875,22 @@ mod tests {
         );
     }
 
+    /// Widths are bits: `jmp rax` / `call rax` jump to all 64 bits of rax
+    /// (was read as 8 bits, which hid every x86 jump table's target).
+    #[test]
+    fn indirect_jump_and_call_use_the_full_register() {
+        let (_, out) = lift_bytes(&[0xff, 0xe0]); // jmp rax
+        assert!(out.iter().any(|i| matches!(
+            &i.op,
+            Op::BranchInd { target: Var::Reg { id, width: 64 } } if *id == RAX
+        )));
+        let (_, out) = lift_bytes(&[0xff, 0xd0]); // call rax
+        assert!(out.iter().any(|i| matches!(
+            &i.op,
+            Op::CallInd { target: Var::Reg { id, width: 64 } } if *id == RAX
+        )));
+    }
+
     #[test]
     fn jcc_is_cbranch() {
         let (r, out) = lift_bytes(&[0x74, 0x05]); // je +5
@@ -808,7 +913,19 @@ mod tests {
     fn unknown_is_intrinsic() {
         let (r, out) = lift_bytes(&[0x0f, 0xa2]); // cpuid
         assert_eq!(r, Lifted::Intrinsic("x86.other"));
-        assert_eq!(out.len(), 1);
         assert!(matches!(&out[0].op, Op::Intrinsic(_)));
+        // What it writes is unknown afterwards, not left as it was.
+        for reg in [RAX, RBX, RCX, RDX] {
+            assert!(
+                out.iter().any(
+                    |i| matches!(&i.op, Op::Undef { dst: Place::Reg { id, .. } } if *id == reg)
+                ),
+                "{reg:?} not clobbered: {out:?}"
+            );
+        }
+        assert!(
+            !out.iter()
+                .any(|i| matches!(&i.op, Op::Undef { dst: Place::Reg { id, .. } } if *id == RSP))
+        );
     }
 }

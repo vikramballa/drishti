@@ -9,6 +9,7 @@ rust-version.workspace = true
 anyhow.workspace = true
 axum = { version = "0.8.9", features = ["ws"] }
 drishti-analysis = { version = "0.1.0", path = "../drishti-analysis" }
+drishti-decompile = { version = "0.1.0", path = "../drishti-decompile" }
 drishti-bundle = { version = "0.1.0", path = "../drishti-bundle" }
 drishti-disasm = { version = "0.1.0", path = "../drishti-disasm" }
 drishti-loader = { version = "0.1.0", path = "../drishti-loader" }

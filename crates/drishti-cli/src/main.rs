@@ -222,16 +222,38 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Decompile one function to readable pseudo-C (via radare2; Ghidra-quality
-    /// when the r2ghidra plugin is installed). Get an address from
-    /// `drishti classes --filter …` or `drishti functions`.
+    /// Decompile one function to C. The default engine is Drishti's own
+    /// decompiler (`core`: AArch64 / x86-64, Mach-O / ELF / PE, in-process);
+    /// `--engine r2` uses radare2 instead (Ghidra-quality with r2ghidra).
+    /// Get an address from `drishti functions` or `drishti classes`.
     Decompile {
-        /// A .app bundle directory or a Mach-O file.
+        /// A binary, or a .app bundle directory (its main executable).
         path: PathBuf,
-        /// Function address, e.g. 0x1002f73bc.
+        /// Function address (0x1002f73bc) or name (main, _main). Omit with
+        /// `--all`.
+        #[arg(default_value = "")]
         addr: String,
         #[arg(long)]
         arch: Option<String>,
+        /// Decompile every function (core engine) and print a summary:
+        /// success rate, gotos, lines, time — or the code with `--show`.
+        #[arg(long)]
+        all: bool,
+        /// With `--all`: stop after this many functions.
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+        /// With `--all`: print every function's code too.
+        #[arg(long)]
+        show: bool,
+        /// `core` (default) or `r2`.
+        #[arg(long, default_value = "core")]
+        engine: String,
+        /// Print the result as JSON (code, line_map, variables, metrics).
+        #[arg(long)]
+        json: bool,
+        /// Show the line → address map after the code.
+        #[arg(long)]
+        lines: bool,
     },
     /// Attention map: find the code that implements engagement mechanics
     /// (endless feed, autoplay, prefetch, notifications, badges, streaks) and
@@ -1405,7 +1427,128 @@ fn main() -> Result<()> {
             )?;
             print_classes(&dump, filter.as_deref(), methods, limit, json)?;
         }
-        Cmd::Decompile { path, addr, arch } => {
+        Cmd::Decompile {
+            path,
+            addr,
+            arch,
+            engine,
+            json,
+            lines,
+            all,
+            limit,
+            show,
+        } if engine == "core" => {
+            let exe = if path.is_dir() {
+                drishti_bundle::main_executable(&path)
+                    .ok_or_else(|| anyhow::anyhow!("no executable found in {}", path.display()))?
+            } else {
+                path.clone()
+            };
+            let (_blob, img) = load(&exe, &arch)?;
+            let img = img.context("not a native binary")?;
+            let a = analyze(&img, &Options::default(), &|_| {}, &no_cancel)?;
+            if all {
+                let mut d = drishti_decompile::Decompiler::new(&img, &a)
+                    .context("no lifter for this architecture (AArch64 and x86-64 only)")?;
+                let started = Instant::now();
+                let (mut total, mut ok, mut gotos, mut lines, mut panics) =
+                    (0usize, 0usize, 0usize, 0usize, 0usize);
+                let mut errors: Vec<String> = Vec::new();
+                let mut slow: Vec<(f64, u64, u32)> = Vec::new();
+                for f in &a.functions {
+                    if f.is_thunk || f.insns == 0 || img.import_at(f.entry).is_some() {
+                        continue;
+                    }
+                    if total >= limit {
+                        break;
+                    }
+                    total += 1;
+                    let t0 = Instant::now();
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        d.function(f.entry)
+                    }));
+                    let dt = t0.elapsed().as_secs_f64();
+                    slow.push((dt, f.entry, f.insns));
+                    if slow.len() > 64 {
+                        slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        slow.truncate(8);
+                    }
+                    match r {
+                        Ok(Ok(o)) => {
+                            ok += 1;
+                            gotos += o.metrics.gotos;
+                            lines += o.metrics.lines;
+                            if show {
+                                println!("{}", o.code);
+                            }
+                        }
+                        Ok(Err(e)) => errors.push(e),
+                        Err(_) => {
+                            panics += 1;
+                            errors.push(format!("{} {:#x}: panic", f.name, f.entry));
+                        }
+                    }
+                }
+                let secs = started.elapsed().as_secs_f64();
+                let summary = serde_json::json!({
+                    "functions": total, "decompiled": ok, "failed": total - ok, "panics": panics,
+                    "gotos": gotos, "lines": lines, "seconds": secs,
+                    "errors": errors.iter().take(20).collect::<Vec<_>>(),
+                });
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&summary)?);
+                } else {
+                    eprintln!(
+                        "{ok}/{total} functions decompiled ({:.1}%), {panics} panics, {gotos} gotos, {lines} lines, {secs:.1}s",
+                        if total > 0 {
+                            ok as f64 * 100.0 / total as f64
+                        } else {
+                            100.0
+                        }
+                    );
+                    for e in errors.iter().take(10) {
+                        eprintln!("  {e}");
+                    }
+                    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    for (t, e, n) in slow.iter().take(5) {
+                        eprintln!("  slowest: {e:#x} ({n} insns) {:.0} ms", t * 1000.0);
+                    }
+                }
+                return Ok(());
+            }
+            // A name first (`add` is also valid hex), then an address.
+            let want = addr.trim_start_matches('_');
+            let by_name = a
+                .functions
+                .iter()
+                .find(|f| f.name.trim_start_matches('_') == want)
+                .map(|f| f.entry);
+            let entry = match (addr.starts_with("0x"), by_name, Addr::parse(&addr)) {
+                (false, Some(e), _) => e,
+                (_, _, Some(x)) => x.0,
+                _ => bail!("no function named {addr}"),
+            };
+            let out =
+                drishti_decompile::decompile(&img, &a, entry).map_err(|e| anyhow::anyhow!(e))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                print!("{}", out.code);
+                for w in &out.warnings {
+                    eprintln!("warning: {w}");
+                }
+                if lines {
+                    println!();
+                    for (l, addrs) in &out.line_map {
+                        let s: Vec<String> = addrs.iter().map(|x| format!("{x:#x}")).collect();
+                        println!("// line {l}: {}", s.join(" "));
+                    }
+                }
+            }
+        }
+        Cmd::Decompile {
+            path, addr, arch, ..
+        } => {
             let exe = drishti_bundle::main_executable(&path).ok_or_else(|| {
                 anyhow::anyhow!(
                     "no Mach-O found at {} (for an .ipa, extract the app first)",

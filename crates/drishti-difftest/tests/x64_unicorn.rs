@@ -296,6 +296,26 @@ fn shifts() {
     }
 }
 
+/// Rotates (CF/OF are not compared: OF is left undefined by the lifter).
+#[test]
+fn rotates() {
+    let cases: &[(&str, &[u8])] = &[
+        ("rol r64,1", &[0x48, 0xd1, 0xc0]),
+        ("ror r64,1", &[0x48, 0xd1, 0xc8]),
+        ("rol r64,cl", &[0x48, 0xd3, 0xc0]),
+        ("ror r64,cl", &[0x48, 0xd3, 0xc8]),
+        ("rol r32,5", &[0xc1, 0xc0, 0x05]),
+        ("ror r32,27", &[0xc1, 0xc8, 0x1b]),
+        ("rol r32,cl", &[0xd3, 0xc0]),
+        ("rol r16,cl", &[0x66, 0xd3, 0xc0]),
+        ("ror r8,cl", &[0xd2, 0xc8]),
+        ("rol r64,0", &[0x48, 0xc1, 0xc0, 0x00]),
+    ];
+    for (i, (name, bytes)) in cases.iter().enumerate() {
+        check(name, bytes, false, false, i);
+    }
+}
+
 #[test]
 fn compares_and_conditionals() {
     let cases: &[(&str, &[u8], bool)] = &[

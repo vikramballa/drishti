@@ -1044,11 +1044,11 @@ Acceptance:
 ### Phase 6 — Own decompiler (8+ weeks)
 
 Tasks:
-- [ ] Type recovery v1, library signature database (libc, Win32 subset).
-- [ ] Phoenix-style structuring; out-of-SSA; C AST; printer with `line_map`.
-- [ ] Add `core` as a third engine in the Compare view.
-- [ ] Recompilation + behaviour harness and benchmark report vs Ghidra/angr.
-- [ ] Structuring v2 with SAILR-inspired de-optimisations.
+- [x] Type recovery v1, library signature database (libc, Win32 subset). (2026-11-23, DECISIONS #110)
+- [x] Phoenix-style structuring; out-of-SSA; C AST; printer with `line_map`. (2026-11-23, `drishti-decompile`, DECISIONS #103–109)
+- [x] Add `core` as a third engine in the Compare view. (2026-11-24, DECISIONS #118)
+- [x] Recompilation + behaviour harness and benchmark report vs Ghidra/angr. (2026-11-24, `bench/decompilers.py` → `bench/report.md`, DECISIONS #119)
+- [x] Structuring v2 with SAILR-inspired de-optimisations. (2026-11-24, switch recovery + DECISIONS #111–117)
 
 Acceptance:
 - Core decompiler produces output for ≥ 95% of corpus functions at -O0 without crashing.

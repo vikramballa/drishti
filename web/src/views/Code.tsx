@@ -86,7 +86,7 @@ export function Code() {
   return <FunctionListing f={fn.data} sel={sel} setSel={setSel} showBytes={showBytes} />;
 }
 
-/** C-like code for one function from Ghidra, angr or radare2 (polled while it runs). */
+/** C-like code for one function from Drishti's own decompiler, Ghidra, angr or radare2 (polled while it runs). */
 function Readable({ sha, entry, sel, onLine }: { sha: string; entry: string; sel: string | null; onLine: (addr: string) => void }) {
   const [engine, setEngine] = useState<string | undefined>(() => { try { return localStorage.getItem('drishti-decomp') ?? undefined; } catch { return undefined; } });
   const [d, setD] = useState<Decompiled | null>(null);
@@ -110,9 +110,9 @@ function Readable({ sha, entry, sel, onLine }: { sha: string; entry: string; sel
       <div class="readable-head">
         <span class="small muted"><Term k="decompiler">Decompiled</Term> by</span>
         <div class="seg small-seg">
-          {['ghidra', 'angr', 'radare2'].map((e) => <button class={(d?.engine ?? engine) === e ? 'on' : ''} onClick={() => pick(e)}>{e === 'ghidra' ? 'Ghidra' : e === 'angr' ? 'angr' : 'radare2'}</button>)}
+          {['core', 'ghidra', 'angr', 'radare2'].map((e) => <button class={(d?.engine ?? engine) === e ? 'on' : ''} title={e === 'core' ? "Drishti's own decompiler: built in, nothing to install" : undefined} onClick={() => pick(e)}>{e === 'core' ? 'Drishti' : e === 'ghidra' ? 'Ghidra' : e === 'angr' ? 'angr' : 'radare2'}</button>)}
         </div>
-        {d?.status === 'done' && <span class="small muted">{d.duration_ms != null ? `${(d.duration_ms / 1000).toFixed(1)} s` : ''}{d.quality === 'basic' ? ' · basic output (install r2ghidra for better)' : ''}</span>}
+        {d?.status === 'done' && <span class="small muted">{d.duration_ms != null ? (d.duration_ms < 1000 ? `${d.duration_ms} ms` : `${(d.duration_ms / 1000).toFixed(1)} s`) : ''}{d.quality === 'basic' ? ' · basic output (install r2ghidra for better)' : ''}</span>}
       </div>
       {err && <p class="bad small pad">{err}</p>}
       {!d && !err && <div class="skeleton" style={{ margin: '12px', height: '160px' }} />}

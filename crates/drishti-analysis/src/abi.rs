@@ -442,6 +442,14 @@ impl<'a> AbiCtx<'a> {
         sig
     }
 
+    /// Integer arguments a call target takes, when known: the signature
+    /// database for imports and thunks, the callee's own recovered signature
+    /// (memoised, small budget per query) for internal functions.
+    pub fn callee_arity(&mut self, target: u64) -> Option<usize> {
+        self.budget = 8;
+        self.arity(target, u64::MAX, 0)
+    }
+
     /// Integer arguments a call/jump target takes, when known.
     fn arity(&mut self, target: u64, from: u64, depth: u32) -> Option<usize> {
         if target == from {

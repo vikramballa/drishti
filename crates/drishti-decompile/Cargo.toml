@@ -1,0 +1,17 @@
+[package]
+name = "drishti-decompile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Drishti's own decompiler: SSA IR -> structured C (spec §7.6, milestone B7)"
+
+[dependencies]
+drishti-analysis = { version = "0.1.0", path = "../drishti-analysis" }
+drishti-disasm = { version = "0.1.0", path = "../drishti-disasm" }
+drishti-ir = { version = "0.1.0", path = "../drishti-ir" }
+drishti-loader = { version = "0.1.0", path = "../drishti-loader" }
+drishti-model = { version = "0.1.0", path = "../drishti-model" }
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]

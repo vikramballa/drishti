@@ -76,13 +76,30 @@ pub enum SsaOp {
         op: ExtOp,
         a: Operand,
     },
+    /// `dst = bits [lo, hi) of a`.
+    Extract {
+        dst: Def,
+        a: Operand,
+        lo: Width,
+        hi: Width,
+    },
+    /// `dst = (hi << width(lo)) | lo`; `lo_width` is the low part's width.
+    Concat {
+        dst: Def,
+        hi: Operand,
+        lo: Operand,
+        lo_width: Width,
+    },
     Load {
         dst: Def,
         addr: Operand,
     },
+    /// `memory[addr] = a`, `width` bits (kept here because a constant
+    /// operand has no width of its own).
     Store {
         addr: Operand,
         a: Operand,
+        width: Width,
     },
     Call {
         target: u64,
@@ -112,8 +129,12 @@ pub enum SsaOp {
         ins: Vec<Operand>,
         out: Option<Def>,
     },
-    /// An exit with unknown successors (an indirect branch).
-    Opaque,
+    /// An indirect branch (`jmp rax`, `br x8`): a jump table, or an exit
+    /// with unknown successors. The target is kept so a decompiler can read
+    /// the table back.
+    Opaque {
+        target: Operand,
+    },
 }
 
 impl SsaOp {
@@ -123,6 +144,8 @@ impl SsaOp {
             | SsaOp::Bin { dst, .. }
             | SsaOp::Un { dst, .. }
             | SsaOp::Ext { dst, .. }
+            | SsaOp::Extract { dst, .. }
+            | SsaOp::Concat { dst, .. }
             | SsaOp::Load { dst, .. }
             | SsaOp::Undef { dst }
             | SsaOp::Phi { dst, .. } => Some(*dst),
@@ -137,6 +160,8 @@ impl SsaOp {
             | SsaOp::Bin { dst, .. }
             | SsaOp::Un { dst, .. }
             | SsaOp::Ext { dst, .. }
+            | SsaOp::Extract { dst, .. }
+            | SsaOp::Concat { dst, .. }
             | SsaOp::Load { dst, .. }
             | SsaOp::Undef { dst }
             | SsaOp::Phi { dst, .. } => Some(dst),
@@ -146,11 +171,15 @@ impl SsaOp {
     }
     pub fn uses(&self) -> Vec<Operand> {
         match self {
-            SsaOp::Copy { a, .. } | SsaOp::Un { a, .. } | SsaOp::Ext { a, .. } => vec![*a],
+            SsaOp::Copy { a, .. }
+            | SsaOp::Un { a, .. }
+            | SsaOp::Ext { a, .. }
+            | SsaOp::Extract { a, .. } => vec![*a],
             SsaOp::Bin { a, b, .. } => vec![*a, *b],
+            SsaOp::Concat { hi, lo, .. } => vec![*hi, *lo],
             SsaOp::Load { addr, .. } => vec![*addr],
-            SsaOp::Store { addr, a } => vec![*addr, *a],
-            SsaOp::CallInd { target } => vec![*target],
+            SsaOp::Store { addr, a, .. } => vec![*addr, *a],
+            SsaOp::CallInd { target } | SsaOp::Opaque { target } => vec![*target],
             SsaOp::CBranch { cond, .. } => vec![*cond],
             SsaOp::Intrinsic { ins, .. } => ins.clone(),
             // A φ's operands are uses: dead-code elimination must keep their
@@ -162,11 +191,15 @@ impl SsaOp {
     /// The operands, mutably (used by the passes).
     pub fn uses_mut(&mut self) -> Vec<&mut Operand> {
         match self {
-            SsaOp::Copy { a, .. } | SsaOp::Un { a, .. } | SsaOp::Ext { a, .. } => vec![a],
+            SsaOp::Copy { a, .. }
+            | SsaOp::Un { a, .. }
+            | SsaOp::Ext { a, .. }
+            | SsaOp::Extract { a, .. } => vec![a],
             SsaOp::Bin { a, b, .. } => vec![a, b],
+            SsaOp::Concat { hi, lo, .. } => vec![hi, lo],
             SsaOp::Load { addr, .. } => vec![addr],
-            SsaOp::Store { addr, a } => vec![addr, a],
-            SsaOp::CallInd { target } => vec![target],
+            SsaOp::Store { addr, a, .. } => vec![addr, a],
+            SsaOp::CallInd { target } | SsaOp::Opaque { target } => vec![target],
             SsaOp::CBranch { cond, .. } => vec![cond],
             SsaOp::Intrinsic { ins, .. } => ins.iter_mut().collect(),
             SsaOp::Phi { args, .. } => args.iter_mut().collect(),
@@ -184,7 +217,7 @@ impl SsaOp {
                 | SsaOp::CBranch { .. }
                 | SsaOp::Return
                 | SsaOp::Intrinsic { .. }
-                | SsaOp::Opaque
+                | SsaOp::Opaque { .. }
         )
     }
     /// Is this a φ node?
@@ -208,6 +241,9 @@ pub struct SsaBlock {
     pub start: u64,
     /// φ nodes first, then the block body.
     pub insns: Vec<SsaOp>,
+    /// The machine address each operation was lifted from, parallel to
+    /// `insns` (a φ has the block start; an entry `undef` has 0).
+    pub addrs: Vec<u64>,
     pub preds: Vec<usize>,
     pub succs: Vec<usize>,
 }
@@ -220,6 +256,22 @@ pub struct SsaFn {
     pub blocks: Vec<SsaBlock>,
     /// One entry per value id.
     pub defs: Vec<DefInfo>,
+}
+
+impl SsaBlock {
+    /// Keep the operations (and their addresses) for which `keep` is true.
+    pub fn retain_ops(&mut self, mut keep: impl FnMut(&SsaOp) -> bool) {
+        let ops = std::mem::take(&mut self.insns);
+        let addrs = std::mem::take(&mut self.addrs);
+        let mut addrs = addrs.into_iter();
+        for op in ops {
+            let a = addrs.next().unwrap_or(self.start);
+            if keep(&op) {
+                self.insns.push(op);
+                self.addrs.push(a);
+            }
+        }
+    }
 }
 
 impl SsaFn {
@@ -235,12 +287,12 @@ impl SsaFn {
         let n = cfg.blocks.len();
         // 1. Lower every block to pre-SSA operations.
         let mut widths: HashMap<VarKey, Width> = HashMap::new();
-        let pre: Vec<Vec<PreOp>> = (0..n)
+        let pre: Vec<Vec<(u64, PreOp)>> = (0..n)
             .map(|b| {
                 cfg.blocks[b]
                     .insns
                     .iter()
-                    .filter_map(|i| lower(i, cfg, &mut widths))
+                    .filter_map(|i| lower(i, cfg, &mut widths).map(|p| (i.addr, p)))
                     .collect()
             })
             .collect();
@@ -249,7 +301,7 @@ impl SsaFn {
         let df = dom.frontier(cfg);
         let mut defsites: HashMap<VarKey, Vec<usize>> = HashMap::new();
         for (b, ops) in pre.iter().enumerate() {
-            for op in ops {
+            for (_, op) in ops {
                 if let Some(k) = op.def_key() {
                     let e = defsites.entry(k).or_default();
                     if e.last() != Some(&b) {
@@ -261,7 +313,13 @@ impl SsaFn {
         // (var, block) → φ slot index in that block.
         let mut phi_var: Vec<Vec<VarKey>> = vec![Vec::new(); n];
         let mut phi_at: HashMap<(VarKey, usize), usize> = HashMap::new();
-        for (&k, sites) in &defsites {
+        // In a fixed variable order: φ order decides value numbering, and
+        // with it every name the decompiler prints (was hash order — the
+        // same binary printed differently from run to run).
+        let mut keys: Vec<VarKey> = defsites.keys().copied().collect();
+        keys.sort_unstable();
+        for k in keys {
+            let sites = &defsites[&k];
             let mut work: Vec<usize> = sites.clone();
             let mut done: HashSet<usize> = HashSet::new();
             while let Some(b) = work.pop() {
@@ -295,36 +353,38 @@ impl SsaFn {
             entry: cfg.entry,
         };
         let mut out: Vec<Vec<SsaOp>> = vec![Vec::new(); n];
+        let mut out_addr: Vec<Vec<u64>> = vec![Vec::new(); n];
         let mut work = vec![(cfg.entry, false)];
-        let mut pushed: Vec<(usize, usize)> = Vec::new();
+        // The variables each block pushed a version of, so leaving the block
+        // pops exactly those (and nothing that belongs to a dominator).
+        let mut pushed: Vec<Vec<VarKey>> = vec![Vec::new(); n];
         while let Some((b, done)) = work.pop() {
             if done {
-                let count = pushed
-                    .pop()
-                    .map_or(0, |(bb, c)| if bb == b { c } else { 0 });
-                r.pop(b, count);
+                r.pop(&std::mem::take(&mut pushed[b]));
                 continue;
             }
             work.push((b, true));
-            let mut count = 0;
+            let mut count: Vec<VarKey> = Vec::new();
             // φ defs come first: each φ is a new version of its variable.
             for &k in &phi_var[b] {
                 let w = r.width_of(k);
                 let v = r.new_value(b, Some(k), w, true, cfg.blocks[b].start);
                 r.push_stack(k, v);
-                count += 1;
+                count.push(k);
                 out[b].push(SsaOp::Phi {
                     dst: Def { v, width: w },
                     args: Vec::new(),
                 });
+                out_addr[b].push(cfg.blocks[b].start);
             }
-            for op in &pre[b] {
-                let s = r.rename(op, b, cfg.blocks[b].start);
+            for (pa, op) in &pre[b] {
+                let s = r.rename(op, b, *pa);
+                out_addr[b].push(*pa);
                 if let Some(v) = s.def()
                     && let Some(k) = op.def_key()
                 {
                     r.push_stack(k, v.v);
-                    count += 1;
+                    count.push(k);
                 }
                 out[b].push(s);
             }
@@ -345,7 +405,7 @@ impl SsaFn {
                     args[idx] = Some(v);
                 }
             }
-            pushed.push((b, count));
+            pushed[b] = count;
             for &k in kids[b].iter().rev() {
                 work.push((k, false));
             }
@@ -356,6 +416,7 @@ impl SsaFn {
         let mut blocks = Vec::with_capacity(n);
         for b in 0..n {
             let mut ops = std::mem::take(&mut out[b]);
+            let mut addrs = std::mem::take(&mut out_addr[b]);
             let nphi = phi_var[b].len().min(ops.len());
             let mut body: Vec<SsaOp> = ops.split_off(nphi);
             let mut insns: Vec<SsaOp> = Vec::with_capacity(ops.len());
@@ -372,13 +433,19 @@ impl SsaFn {
             // The undef definitions belong at the very top of the entry block.
             if b == cfg.entry {
                 let mut undefs = std::mem::take(&mut r.entry_undefs);
+                let mut zeros = vec![0u64; undefs.len()];
+                let tail = addrs.split_off(nphi.min(addrs.len()));
+                zeros.extend(tail);
+                addrs.extend(zeros);
                 undefs.append(&mut body);
                 body = undefs;
             }
             insns.append(&mut body);
+            addrs.resize(insns.len(), cfg.blocks[b].start);
             blocks.push(SsaBlock {
                 start: cfg.blocks[b].start,
                 insns,
+                addrs,
                 preds: cfg.blocks[b].preds.clone(),
                 succs: cfg.blocks[b].succs.clone(),
             });
@@ -419,8 +486,14 @@ impl SsaFn {
             SsaOp::Bin { dst, op, a, b } => format!("{} = {:?}({}, {})", d(dst), op, v(a), v(b)),
             SsaOp::Un { dst, op, a } => format!("{} = {:?}({})", d(dst), op, v(a)),
             SsaOp::Ext { dst, op, a } => format!("{} = {:?}({})", d(dst), op, v(a)),
+            SsaOp::Extract { dst, a, lo, hi } => {
+                format!("{} = extract({}, {lo}, {hi})", d(dst), v(a))
+            }
+            SsaOp::Concat { dst, hi, lo, .. } => {
+                format!("{} = concat({}, {})", d(dst), v(hi), v(lo))
+            }
             SsaOp::Load { dst, addr } => format!("{} = load({})", d(dst), v(addr)),
-            SsaOp::Store { addr, a } => format!("store({}, {})", v(addr), v(a)),
+            SsaOp::Store { addr, a, .. } => format!("store({}, {})", v(addr), v(a)),
             SsaOp::Call { target } => format!("call {target:#x}"),
             SsaOp::CallInd { target } => format!("call *{}", v(target)),
             SsaOp::Branch { target } => {
@@ -452,7 +525,7 @@ impl SsaFn {
                     None => format!("{}({})", name, a.join(", ")),
                 }
             }
-            SsaOp::Opaque => "opaque".into(),
+            SsaOp::Opaque { target } => format!("jump *{}", v(target)),
         }
     }
 
@@ -496,9 +569,24 @@ enum PreOp {
         width: Width,
         addr: Ref,
     },
+    Extract {
+        dst: VarKey,
+        width: Width,
+        a: Ref,
+        lo: Width,
+        hi: Width,
+    },
+    Concat {
+        dst: VarKey,
+        width: Width,
+        hi: Ref,
+        lo: Ref,
+        lo_width: Width,
+    },
     Store {
         addr: Ref,
         a: Ref,
+        width: Width,
     },
     Call {
         target: u64,
@@ -523,7 +611,9 @@ enum PreOp {
         ins: Vec<Ref>,
         out: Option<(VarKey, Width)>,
     },
-    Opaque,
+    Opaque {
+        target: Ref,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -540,6 +630,8 @@ impl PreOp {
             | PreOp::Un { dst, .. }
             | PreOp::Ext { dst, .. }
             | PreOp::Load { dst, .. }
+            | PreOp::Extract { dst, .. }
+            | PreOp::Concat { dst, .. }
             | PreOp::Undef { dst, .. } => Some(*dst),
             PreOp::Intrinsic { out, .. } => out.map(|(k, _)| k),
             _ => None,
@@ -622,6 +714,7 @@ fn lower(i: &drishti_ir::Insn, cfg: &Cfg, widths: &mut HashMap<VarKey, Width>) -
         Op::Store { addr, a } => PreOp::Store {
             addr: ref_of(addr),
             a: ref_of(a),
+            width: a.width(),
         },
         Op::Call { target } => PreOp::Call { target: *target },
         Op::CallInd { target } => PreOp::CallInd {
@@ -653,25 +746,29 @@ fn lower(i: &drishti_ir::Insn, cfg: &Cfg, widths: &mut HashMap<VarKey, Width>) -
                 out,
             }
         }
-        // `Concat`/`Extract` and indirect branches are kept as opaque: they do
-        // not change what the dataflow can prove about registers.
         Op::Concat { dst, hi, lo } => {
             note(key_of(dst), dst_width(dst));
-            PreOp::Intrinsic {
-                name: "concat".into(),
-                ins: vec![ref_of(hi), ref_of(lo)],
-                out: Some((key_of(dst), dst_width(dst))),
+            PreOp::Concat {
+                dst: key_of(dst),
+                width: dst_width(dst),
+                hi: ref_of(hi),
+                lo: ref_of(lo),
+                lo_width: lo.width(),
             }
         }
-        Op::Extract { dst, a, .. } => {
+        Op::Extract { dst, a, lo, hi } => {
             note(key_of(dst), dst_width(dst));
-            PreOp::Intrinsic {
-                name: "extract".into(),
-                ins: vec![ref_of(a)],
-                out: Some((key_of(dst), dst_width(dst))),
+            PreOp::Extract {
+                dst: key_of(dst),
+                width: dst_width(dst),
+                a: ref_of(a),
+                lo: *lo,
+                hi: *hi,
             }
         }
-        Op::BranchInd { .. } => PreOp::Opaque,
+        Op::BranchInd { target } => PreOp::Opaque {
+            target: ref_of(target),
+        },
     })
 }
 
@@ -723,19 +820,15 @@ impl Renamer {
         self.stacks.entry(k).or_default().push(v);
     }
 
-    fn pop(&mut self, _block: usize, count: usize) {
-        // Values are pushed per block; pop the last `count` from every stack.
-        let mut to_remove: Vec<VarKey> = Vec::new();
-        for (k, st) in self.stacks.iter_mut() {
-            for _ in 0..count.min(st.len()) {
+    /// Leave a block: pop one version for every definition it pushed.
+    fn pop(&mut self, keys: &[VarKey]) {
+        for k in keys {
+            if let Some(st) = self.stacks.get_mut(k) {
                 st.pop();
+                if st.is_empty() {
+                    self.stacks.remove(k);
+                }
             }
-            if st.is_empty() {
-                to_remove.push(*k);
-            }
-        }
-        for k in to_remove {
-            self.stacks.remove(&k);
         }
     }
 
@@ -816,9 +909,40 @@ impl Renamer {
                 },
                 addr: self.use_ref(*a, entry),
             },
-            PreOp::Store { addr, a } => SsaOp::Store {
+            PreOp::Extract {
+                dst,
+                width,
+                a,
+                lo,
+                hi,
+            } => SsaOp::Extract {
+                dst: Def {
+                    v: self.new_value(block, Some(*dst), *width, false, addr),
+                    width: *width,
+                },
+                a: self.use_ref(*a, entry),
+                lo: *lo,
+                hi: *hi,
+            },
+            PreOp::Concat {
+                dst,
+                width,
+                hi,
+                lo,
+                lo_width,
+            } => SsaOp::Concat {
+                dst: Def {
+                    v: self.new_value(block, Some(*dst), *width, false, addr),
+                    width: *width,
+                },
+                hi: self.use_ref(*hi, entry),
+                lo: self.use_ref(*lo, entry),
+                lo_width: *lo_width,
+            },
+            PreOp::Store { addr, a, width } => SsaOp::Store {
                 addr: self.use_ref(*addr, entry),
                 a: self.use_ref(*a, entry),
+                width: *width,
             },
             PreOp::Call { target } => SsaOp::Call { target: *target },
             PreOp::CallInd { target } => SsaOp::CallInd {
@@ -848,7 +972,9 @@ impl Renamer {
                     out,
                 }
             }
-            PreOp::Opaque => SsaOp::Opaque,
+            PreOp::Opaque { target } => SsaOp::Opaque {
+                target: self.use_ref(*target, entry),
+            },
         }
     }
 }
@@ -906,35 +1032,10 @@ fn simplify_trivial_phis(cfg: &Cfg, dom: &Dom, blocks: &mut [SsaBlock], defs: &m
         };
         let remap = |o: &mut Operand, sub: &HashMap<V, Operand>| *o = resolve(*o, sub);
         for b in blocks.iter_mut() {
-            b.insns
-                .retain(|op| !matches!(op, SsaOp::Phi { dst, .. } if sub.contains_key(&dst.v)));
+            b.retain_ops(|op| !matches!(op, SsaOp::Phi { dst, .. } if sub.contains_key(&dst.v)));
             for op in b.insns.iter_mut() {
-                match op {
-                    SsaOp::Copy { a, .. }
-                    | SsaOp::Un { a, .. }
-                    | SsaOp::Ext { a, .. }
-                    | SsaOp::CallInd { target: a } => remap(a, &sub),
-                    SsaOp::Bin { a, b, .. } => {
-                        remap(a, &sub);
-                        remap(b, &sub);
-                    }
-                    SsaOp::Load { addr, .. } => remap(addr, &sub),
-                    SsaOp::Store { addr, a } => {
-                        remap(addr, &sub);
-                        remap(a, &sub);
-                    }
-                    SsaOp::CBranch { cond, .. } => remap(cond, &sub),
-                    SsaOp::Intrinsic { ins, .. } => {
-                        for i in ins.iter_mut() {
-                            remap(i, &sub);
-                        }
-                    }
-                    SsaOp::Phi { args, .. } => {
-                        for a in args.iter_mut() {
-                            remap(a, &sub);
-                        }
-                    }
-                    _ => {}
+                for o in op.uses_mut() {
+                    remap(o, &sub);
                 }
             }
         }
@@ -974,32 +1075,8 @@ pub(crate) fn renumber_ssa(blocks: &mut [SsaBlock], defs: &mut Vec<DefInfo>) {
             if let Some(d) = op.def_mut() {
                 fix(&mut d.v);
             }
-            match op {
-                SsaOp::Copy { a, .. }
-                | SsaOp::Un { a, .. }
-                | SsaOp::Ext { a, .. }
-                | SsaOp::CallInd { target: a } => fix_operand(a, &fix),
-                SsaOp::Bin { a, b, .. } => {
-                    fix_operand(a, &fix);
-                    fix_operand(b, &fix);
-                }
-                SsaOp::Load { addr, .. } => fix_operand(addr, &fix),
-                SsaOp::Store { addr, a } => {
-                    fix_operand(addr, &fix);
-                    fix_operand(a, &fix);
-                }
-                SsaOp::CBranch { cond, .. } => fix_operand(cond, &fix),
-                SsaOp::Intrinsic { ins, .. } => {
-                    for i in ins.iter_mut() {
-                        fix_operand(i, &fix);
-                    }
-                }
-                SsaOp::Phi { args, .. } => {
-                    for a in args.iter_mut() {
-                        fix_operand(a, &fix);
-                    }
-                }
-                _ => {}
+            for o in op.uses_mut() {
+                fix_operand(o, &fix);
             }
         }
     }
@@ -1134,7 +1211,7 @@ pub fn verify(f: &SsaFn) -> Vec<String> {
 }
 
 /// Fold a binary operation on two constants, masked to `width`.
-pub(crate) fn fold_bin(op: BinOp, a: u64, b: u64, width: Width) -> Option<u64> {
+pub fn fold_bin(op: BinOp, a: u64, b: u64, width: Width) -> Option<u64> {
     use BinOp::*;
     let w = width.clamp(1, 64);
     let m = |x: u64| drishti_ir::mask(u128::from(x), w) as u64;
@@ -1184,7 +1261,7 @@ pub(crate) fn fold_bin(op: BinOp, a: u64, b: u64, width: Width) -> Option<u64> {
     })
 }
 
-pub(crate) fn fold_un(op: UnOp, a: u64, width: Width) -> Option<u64> {
+pub fn fold_un(op: UnOp, a: u64, width: Width) -> Option<u64> {
     let w = width.clamp(1, 64);
     let m = |x: u64| drishti_ir::mask(u128::from(x), w) as u64;
     Some(match op {

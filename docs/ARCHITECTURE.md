@@ -27,7 +27,8 @@
 | `drishti-model` | Schema types; `drishti schema` emits `schema/drishti.schema.json`. Addresses are `u64` serialized as hex strings. |
 | `drishti-loader` | Magic-byte detection, loaders, memory map (`Image::read`), import slots/stubs, function hints and authoritative extents, unwind tables (`unwind.rs`: compact unwind, `.eh_frame` CFI, `.pdata`), triage findings, strings. Input is memory-mapped. |
 | `drishti-disasm` | `arch` (per-instruction flow semantics), `analyze` (discovery driver), `render` (text + model conversion), `normalize` (`AnalysisResult`), `search` (byte/insn/function queries), `vuln` (static input→sink reachability audit), `nlq` (plain-English → function query). |
-| `drishti-analysis` | Dataflow over the lifted IR (milestone B4): `Cfg` (basic blocks + edges), `Dom` (immediate dominators, dominance frontiers), `loops` (natural loops), `ssa` (Cytron φ placement + rename, and the verifier that every use is dominated by its one definition), `passes` (copy/constant propagation, dead-code elimination); `abi` (frames + signatures, checked against unwind tables, `AbiCtx`); `sigdb` (library call arities). |
+| `drishti-analysis` | Dataflow over the lifted IR (milestone B4): `Cfg` (basic blocks + edges), `Dom` (immediate dominators, dominance frontiers), `loops` (natural loops), `ssa` (Cytron φ placement + rename, and the verifier that every use is dominated by its one definition), `passes` (copy/constant propagation, dead-code elimination); `abi` (frames + signatures, checked against unwind tables, `AbiCtx`); `sigdb` (library prototypes: arity + types). |
+| `drishti-decompile` | Own decompiler (milestones B6/B7): `prep` (calls/returns/sub-registers explicit), SSA from `drishti-analysis`, `build` (alias-aware inlining, flags → comparisons, out of SSA via φ webs), `types` (constraint propagation + sigdb prototypes), `switch` (jump tables read back as case tables), `structure` (post-dominator regions, loops, switches, SAILR-style de-optimisations, goto fallback), `print` (C with signedness-exact operands, `extern` globals, `line_map`). CLI `drishti decompile`, server `decompile?engine=core`, MCP `decompile`. Benchmark: `bench/decompilers.py`. |
 | `drishti-ir` | Milestone B: typed P-code-like IR (varnodes, op set), pretty-printer, reference interpreter (`docs/IR.md`). Foundation for the lifter/decompiler; not yet wired into analysis. |
 | `drishti-server` | API, jobs, sessions, storage, watcher, embedded UI. Adds `/vulns` (weak spots) and `/nl-query` (plain-English search). |
 | `drishti-cli` | `drishti` binary: info, strings, disasm, functions, analyze, worker, bench, serve, schema, engines. |
@@ -47,7 +48,7 @@
 |---|---|
 | `tools/mod.rs` | Tool registry, detection, sandboxed runner, background tasks, result cache, rule/database setup endpoints |
 | `tools/runners.rs` | Per-tool commands and plain-language parsers (YARA, ClamAV, capa, FLOSS, ExifTool, oletools, binwalk) + rule downloads |
-| `tools/decompile.rs` | Ghidra (per-file project, `scripts/DrishtiDecompile.java`) and radare2 per-function decompilation |
+| `tools/decompile.rs` | Per-function decompilation: Drishti core (in-process, `engine=core`), Ghidra (per-file project, `scripts/DrishtiDecompile.java`), angr and radare2 |
 | `tools/source.rs` | JADX / ILSpy / WABT / ipsw output trees and the `app.asar` browser (path-confined) |
 | `plain.rs` | Verdict, maker, permissions, network groups, SDK table, grades |
 | `bundle.rs` | `.app` Info.plist (plutil) and code signature (codesign) facts |

@@ -1,6 +1,6 @@
 # Roadmap — next big steps
 
-Updated 2026-11-23. Status of finished work: [PROGRESS.md](PROGRESS.md). Design choices: [DECISIONS.md](DECISIONS.md).
+Updated 2026-11-24. Status of finished work: [PROGRESS.md](PROGRESS.md). Design choices: [DECISIONS.md](DECISIONS.md).
 Phase numbers refer to `PROJECT_SPEC.md` §10.
 
 The order is deliberate. The machine is a 16 GB Apple Silicon Mac where Docker isn't running. That makes an in-process Rust decompiler the highest-value next feature. Docker-based engines come after it, and AI only becomes useful once there is decompiled code to reason about.
@@ -9,23 +9,26 @@ Every milestone keeps the same rules: `make check` stays green, and memory gets 
 
 ---
 
-## Remaining — authoritative list (2026-11-23)
+## Remaining — authoritative list (2026-11-24)
 
-Phase 5 (own IR / lifter / dataflow) is **done**; Phase 6 (own decompiler) is next. Everything else is later.
+Phase 5 (own IR / lifter / dataflow) is **done**; Phase 6 (own decompiler) is **done** (spec tasks and acceptance, 2026-11-24). B8 (ObjC/Swift readability), B9 (a dedicated Decompiler tab) and bulk speed on Chromium-scale code are roadmap polish on top of it. Everything else is later.
 
 **Phase 5 — own IR, lifter and dataflow** (spec §10) — ✅ **complete 2026-11-23**
 - Done: IR + interpreter + `docs/IR.md` (B1); AArch64 lifter (B2, Telegram 97.99%); x86-64 lifter (B2, 97.7% of corpus -O2); differential tests (B3); SSA + const/copy propagation + DCE + verifier (B4); stack frames + calling conventions (B5): IR prologue walk checked against compact unwind / `.eh_frame` / `.pdata` (corpus 100%, Telegram 99.8% agree), signatures vs DWARF **100% arm64 / 98% x86-64**; value-level taint on x86-64 (Mach-O, ELF, PE); **IR view** (Code → IR tab). DECISIONS #98–102.
 
-**Phase 6 — own decompiler** (spec §10)
-- [ ] B6 type recovery v1 + libc / Foundation / Win32 signature DB (first slice: integer arities in `drishti-analysis/src/sigdb.rs`).
-- [ ] B7 `drishti-decompile`: Phoenix-style structuring → C AST → printer with `line_map`.
+**Phase 6 — own decompiler** (spec §10) — ✅ **complete 2026-11-24**
+- [x] B6 type recovery v1 + signature DB with full prototypes (`drishti-decompile/src/types.rs`, `drishti-analysis/src/sigdb.rs`) — **done 2026-11-23**.
+- [x] B7 `drishti-decompile`: region structuring (post-dominators + Cifuentes follow + goto fallback) → C AST → printer with `line_map`; **348/348 corpus functions, 76/76 at -O0** — **done 2026-11-23** (DECISIONS #103–110).
+- [x] B7b switch recovery (jump tables → `switch`, source case values, bounds check → `default`) and structuring v2 with SAILR-style de-optimisations: corpus gotos **51 → 0**, Telegram **224,099 → 165,753** — **done 2026-11-24** (DECISIONS #111–117).
+- [ ] Bulk speed on Chromium-scale code (Electron Framework ~6 ms/function: callee-signature recursion in `AbiCtx`; Telegram 0.19 ms).
+- [x] Core as an engine in the Compare view (Drishti pane, always available) and the Code view, server `decompile?engine=core`, MCP `decompile` — **done 2026-11-24** (DECISIONS #118).
 - [ ] B8 ObjC/Swift readability (`objc_msgSend` selectors, class names, Swift demangling).
-- [ ] B9 Decompiler tab UI: line ↔ disassembly ↔ CFG sync, IR toggle.
-- [ ] B10 benchmark vs Ghidra/angr → published `bench/report.md`.
+- [ ] B9 a dedicated Decompiler tab: line ↔ disassembly ↔ CFG sync, IR toggle (the Code view's "Decompiled by Drishti" pane already maps a clicked line to its instruction via `line_map`).
+- [x] B10 recompilation + behaviour benchmark vs Ghidra/angr → `bench/report.md` (`bench/decompilers.py`) — **done 2026-11-24** (DECISIONS #119).
 
 **Phase 7+ and beyond** (spec §10)
 - [ ] C2 server dispatch **through** the Docker workers (images + no-network test exist; the server still uses host `sandbox-exec`).
-- [ ] D3 emulation verifier (`drishti-emu`, Unicorn) for `returns_constant`; D4 AI accept/reject panel + cost tracking; D5 MCP `decompile` / `compare_engines` / `emulate` / `verify_claim` + HTTP/SSE transport.
+- [ ] D3 emulation verifier (`drishti-emu`, Unicorn) for `returns_constant`; D4 AI accept/reject panel + cost tracking; D5 MCP `compare_engines` / `emulate` / `verify_claim` + HTTP/SSE transport.
 - [ ] E1 Tauri 2 `.dmg` (notarised); E2 Homebrew tap; E3 Android lite; E4 `.drishti` project export/import; E5 OIDC multi-user server; E6 ARM32/Thumb, RISC-V64, MIPS analysis (display-only today).
 - [ ] F deobfuscation (control-flow flattening, opaque predicates via SMT); type recovery v2 (Retypd/BinSub); FLIRT-like signatures.
 
@@ -56,8 +59,8 @@ This is the portfolio centrepiece: C-like pseudocode inside Drishti, with no Jav
 | B3 ✅ | Differential tests: Unicorn (`unicorn-engine` crate) vs the IR interpreter, from random states via `proptest` | **done 2026-11-15**: test-only `crates/drishti-difftest`, part of `make check` |
 | B4 ✅ | `drishti-analysis`: dominators (Cooper–Harvey–Kennedy), loops, SSA (Cytron), const/copy propagation, DCE | **done 2026-11-22**: verifier passes on 187 corpus functions + a shapes program, 183 φ nodes, 0 complaints; CLI `drishti ssa`, MCP `ssa_form` |
 | B5 ✅ | Stack frames + calling conventions (AAPCS64, SysV AMD64, Win x64); argument/return recovery | **First slice done 2026-11-23** (`drishti-analysis/src/abi.rs`, CLI `drishti frames FILE`): frame size, callee-saved spills and the frame-pointer / link-register saves are recovered for AArch64 and x86-64 (AAPCS64 / System V / Win64 chosen from arch + format), plus the integer signature (leading argument registers read before they are written, with the `xor r,r` zeroing idiom excluded). 7 of the 9 `netclient.c` functions match their source signature on both arches; the two misses are arguments passed straight through to a call without ever being read, which need B6's signature database. Still open: exception/unwind frame recovery, and the “match DWARF ≥ 80%” measurement itself. |
-| B6 | Type recovery v1 + libc / Foundation / Win32 signature database | `strlen(char *)` etc. typed at call sites |
-| B7 | `drishti-decompile`: Phoenix-style structuring → C AST → printer with `line_map` | Output for ≥ 95% of corpus functions at -O0 with no crash |
+| B6 ✅ | Type recovery v1 + libc / Foundation / Win32 signature database | **done 2026-11-23**: prototypes in `sigdb.rs`, constraint propagation in `drishti-decompile/src/types.rs`; `strlen(char *)` etc. typed at call sites |
+| B7 ✅ | `drishti-decompile`: Phoenix-style structuring → C AST → printer with `line_map` | **done 2026-11-23**: 76/76 corpus functions at -O0, 348/348 at all levels, Telegram 250,076/250,081, 0 panics |
 | B8 | ObjC/Swift readability: resolve `objc_msgSend` selectors (`__objc_selrefs`), class names, Swift demangling | Telegram pseudocode shows `[NSString stringWithFormat:]`-style calls |
 | B9 | UI: **Decompiler tab**, with a line ↔ disassembly ↔ CFG sync and an IR toggle | Clicking a C line highlights its instructions |
 | B10 | Benchmark: recompilability + behaviour harness vs Ghidra/angr (when available) | `bench/report.md` is published |

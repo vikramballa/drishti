@@ -6,9 +6,11 @@ import { api, CompareResult, CompareRow, Decompiled } from '../api';
 import { go, route } from '../store';
 
 const LINE_H = 20;
-// Drishti has no pseudocode engine of its own, so the panes are the external
-// decompilers. The spec's acceptance case is Ghidra vs angr side by side.
-const PANE_ENGINES = ['ghidra', 'angr', 'radare2'];
+// Drishti's own decompiler (`core`, built in, always available) first, then
+// the external decompilers that analysed this file. The spec's acceptance
+// case is core vs Ghidra vs angr side by side.
+const PANE_ENGINES = ['core', 'ghidra', 'angr', 'radare2'];
+const BUILT_IN = new Set(['core']);
 
 interface Pane {
   engine: string;
@@ -71,7 +73,7 @@ function PaneView({ p, panes, onJump }: { p: Pane; panes: Pane[]; onJump: (a: st
   return (
     <div class="cmp-pane">
       <div class="cmp-pane-head">
-        <b>{p.engine === 'drishti' ? 'Drishti' : p.engine}</b>
+        <b>{p.engine === 'core' ? 'Drishti' : p.engine}</b>
         {p.state === 'loading' && <span class="small muted">working…</span>}
         {p.state === 'failed' && <span class="small bad">{p.message ?? 'failed'}</span>}
         {p.state === 'missing' && <span class="small muted">not installed</span>}
@@ -131,7 +133,7 @@ export function Compare() {
   useEffect(() => {
     if (!sel) { setPanes([]); return; }
     let alive = true;
-    const engines = PANE_ENGINES.filter((e) => res?.engines?.some((x) => x.engine === e && ['done', 'running', 'queued'].includes(x.status)));
+    const engines = PANE_ENGINES.filter((e) => BUILT_IN.has(e) || res?.engines?.some((x) => x.engine === e && ['done', 'running', 'queued'].includes(x.status)));
     setPanes(engines.map((engine) => ({ engine, state: 'loading' })));
     for (const engine of engines) {
       let tries = 0;

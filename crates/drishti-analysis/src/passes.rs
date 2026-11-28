@@ -4,7 +4,7 @@
 //! which is why they are short: a value's operands are fixed at its definition.
 
 use crate::ssa::{ExtOp, Operand, SsaFn, SsaOp, fold_bin, fold_un};
-use drishti_ir::{Width, mask, sign_extend};
+use drishti_ir::{BinOp, Width, mask, sign_extend};
 
 fn const_of(o: &Operand, known: &[Option<u64>]) -> Option<u64> {
     match o {
@@ -17,6 +17,35 @@ fn const_of(o: &Operand, known: &[Option<u64>]) -> Option<u64> {
 pub fn const_prop(f: &mut SsaFn) -> usize {
     let n = f.defs.len();
     let mut known: Vec<Option<u64>> = vec![None; n];
+    // `trunc(x)` per value: x86 `xor eax, eax` reads the old `rax` twice
+    // (two truncations of the same value), and `x ^ x` / `x - x` is zero
+    // whatever `x` holds.
+    let mut trunc_of: Vec<Option<(Operand, Width)>> = vec![None; n];
+    for b in &f.blocks {
+        for op in &b.insns {
+            if let SsaOp::Ext {
+                dst,
+                op: ExtOp::Trunc,
+                a,
+            } = op
+                && let Some(t) = trunc_of.get_mut(dst.v as usize)
+            {
+                *t = Some((*a, dst.width));
+            }
+        }
+    }
+    let same = |a: &Operand, b: &Operand| -> bool {
+        if a == b {
+            return matches!(a, Operand::V(_));
+        }
+        match (a, b) {
+            (Operand::V(x), Operand::V(y)) => {
+                let tx = trunc_of.get(*x as usize).copied().flatten();
+                tx.is_some() && tx == trunc_of.get(*y as usize).copied().flatten()
+            }
+            _ => false,
+        }
+    };
     // Fixpoint: a φ becomes constant only once all its operands agree.
     loop {
         let mut changed = false;
@@ -32,6 +61,7 @@ pub fn const_prop(f: &mut SsaFn) -> usize {
                     SsaOp::Bin { dst, op, a, b, .. } => {
                         match (const_of(a, &known), const_of(b, &known)) {
                             (Some(x), Some(y)) => fold_bin(*op, x, y, dst.width),
+                            _ if matches!(op, BinOp::Xor | BinOp::Sub) && same(a, b) => Some(0),
                             _ => None,
                         }
                     }
@@ -50,6 +80,21 @@ pub fn const_prop(f: &mut SsaFn) -> usize {
                                 Operand::C(_) => dst.width,
                             };
                             Some(mask(sign_extend(u128::from(x), src) as u128, dst.width) as u64)
+                        }
+                        _ => None,
+                    },
+                    SsaOp::Extract { dst, a, lo, .. } => const_of(a, &known).map(|x| {
+                        let x = if *lo >= 64 { 0 } else { x >> lo };
+                        mask(u128::from(x), dst.width) as u64
+                    }),
+                    SsaOp::Concat {
+                        dst,
+                        hi,
+                        lo,
+                        lo_width,
+                    } => match (const_of(hi, &known), const_of(lo, &known)) {
+                        (Some(h), Some(l)) if *lo_width < 64 => {
+                            Some(mask(u128::from(h) << lo_width | u128::from(l), dst.width) as u64)
                         }
                         _ => None,
                     },
@@ -102,24 +147,8 @@ fn substitute(op: &mut SsaOp, known: &[Option<u64>]) {
             *o = Operand::C(c);
         }
     };
-    match op {
-        SsaOp::Copy { a, .. }
-        | SsaOp::Un { a, .. }
-        | SsaOp::Ext { a, .. }
-        | SsaOp::CallInd { target: a } => sub(a),
-        SsaOp::Bin { a, b, .. } => {
-            sub(a);
-            sub(b);
-        }
-        SsaOp::Load { addr, .. } => sub(addr),
-        SsaOp::Store { addr, a } => {
-            sub(addr);
-            sub(a);
-        }
-        SsaOp::CBranch { cond, .. } => sub(cond),
-        SsaOp::Intrinsic { ins, .. } => ins.iter_mut().for_each(sub),
-        SsaOp::Phi { args, .. } => args.iter_mut().for_each(sub),
-        _ => {}
+    for o in op.uses_mut() {
+        sub(o);
     }
 }
 
@@ -167,7 +196,7 @@ pub fn dce(f: &mut SsaFn) -> usize {
     }
     let mut removed = 0;
     for b in f.blocks.iter_mut() {
-        b.insns.retain(|op| {
+        b.retain_ops(|op| {
             let keep = match op.def() {
                 Some(d) if !op.has_effect() => live[d.v as usize],
                 _ => true,

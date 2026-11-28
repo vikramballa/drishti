@@ -1,251 +1,367 @@
-//! A small **signature database** for library imports (first slice of
-//! milestone B6): how many integer/pointer arguments a call to a well-known
-//! libc / POSIX / Darwin / Win32 function consumes.
+//! The **signature database** for library imports (milestone B6): the C
+//! prototype of well-known libc / POSIX / Darwin / Win32 functions.
 //!
-//! Used by signature recovery to see **pass-through** arguments — an incoming
-//! argument register a function never reads itself but hands, untouched, to a
-//! callee (`open_conn(host, …)` → `getaddrinfo(host, …)`). Variadic functions
-//! count only their fixed arguments (`printf` = 1, `snprintf` = 3): the
-//! variadic part is always set up by the caller, never passed through.
+//! Two users:
+//! * signature recovery ([`crate::abi`]) needs only the **arity**, to see
+//!   pass-through arguments — an incoming argument register a function never
+//!   reads itself but hands, untouched, to a callee (`open_conn(host, …)` →
+//!   `getaddrinfo(host, …)`). Variadic functions count only their fixed
+//!   arguments (`printf` = 1, `snprintf` = 3): the variadic part is always set
+//!   up by the caller, never passed through.
+//! * the decompiler (`drishti-decompile`) needs the **types**, so a call site
+//!   reads `strlen(char *)` and the value it returns is a `ulong`.
 //!
-//! Types come later (B6 proper); this table only needs to be *right* about
-//! counts, so it lists functions whose prototypes are fixed by a standard.
+//! Each entry is a prototype string `ret(arg, arg, ...)`, the only source of
+//! truth for both. Types are spelled the way the decompiler prints them:
+//! `int`, `uint`, `long`, `ulong` (also `size_t`), `char *`, `void *`,
+//! `FILE *`, `wchar_t *`. Win32 handles are `void *`, `DWORD` is `uint`.
+//! Only functions whose prototypes are fixed by a standard are listed.
 
-/// Integer/pointer argument count of a library function, by name. Accepts
-/// raw import spellings: leading underscores (`_read`), Mach-O variant
+/// A parsed prototype.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proto {
+    pub ret: &'static str,
+    /// Fixed parameters, in order.
+    pub params: Vec<&'static str>,
+    /// Takes `...` after the fixed parameters.
+    pub variadic: bool,
+}
+
+/// Strip import spellings: leading underscores (`_read`), Mach-O variant
 /// suffixes (`_write$NOCANCEL`), ELF versions (`memcpy@GLIBC_2.14`).
-pub fn arity(raw: &str) -> Option<usize> {
+fn base_name(raw: &str) -> &str {
     let n = raw.trim_start_matches('_');
-    let n = n.split(['$', '@']).next().unwrap_or(n);
-    // Fortified `__memcpy_chk(dst, src, n, dstlen)` takes the object size
-    // too; the printf family takes a flag and the size.
-    let (base, extra) = match n.strip_suffix("_chk") {
-        Some(b @ ("sprintf" | "snprintf" | "vsprintf" | "vsnprintf")) => (b, 2),
-        Some(b) => (b, 1),
-        None => (n, 0),
-    };
+    n.split(['$', '@']).next().unwrap_or(n)
+}
+
+fn lookup(name: &str) -> Option<&'static str> {
     TABLE
-        .binary_search_by(|(k, _)| k.cmp(&base))
+        .binary_search_by(|(k, _)| k.cmp(&name))
         .ok()
         .and_then(|i| TABLE.get(i))
-        .map(|(_, a)| usize::from(*a) + extra)
+        .map(|(_, p)| *p)
+}
+
+fn parse(p: &'static str) -> Option<Proto> {
+    let open = p.find('(')?;
+    let close = p.rfind(')')?;
+    let ret = p.get(..open)?.trim();
+    let inner = p.get(open + 1..close)?.trim();
+    let mut params = Vec::new();
+    let mut variadic = false;
+    if inner != "void" && !inner.is_empty() {
+        for a in inner.split(',') {
+            let a = a.trim();
+            if a == "..." {
+                variadic = true;
+            } else {
+                params.push(a);
+            }
+        }
+    }
+    Some(Proto {
+        ret,
+        params,
+        variadic,
+    })
+}
+
+/// The prototype of a library function, by (raw import) name. Fortified
+/// `_chk` variants get their extra parameters: `__memcpy_chk(dst, src, n,
+/// dstlen)` appends the object size; `__sprintf_chk(s, flag, slen, fmt, ...)`
+/// inserts a flag and the size before the format.
+pub fn prototype(raw: &str) -> Option<Proto> {
+    let n = base_name(raw);
+    match n.strip_suffix("_chk") {
+        Some(b) => {
+            let mut p = parse(lookup(b)?)?;
+            match b {
+                "sprintf" | "vsprintf" => {
+                    p.params.splice(1..1, ["int", "ulong"]);
+                }
+                "snprintf" | "vsnprintf" => {
+                    p.params.splice(2..2, ["int", "ulong"]);
+                }
+                _ => p.params.push("ulong"),
+            }
+            Some(p)
+        }
+        None => parse(lookup(n)?),
+    }
+}
+
+/// Integer/pointer argument count of a library function, by name (the fixed
+/// arguments only for a variadic function). Accepts raw import spellings.
+pub fn arity(raw: &str) -> Option<usize> {
+    prototype(raw).map(|p| p.params.len())
 }
 
 /// Sorted by name (checked by a test).
-const TABLE: &[(&str, u8)] = &[
-    ("CloseHandle", 1),
-    ("CreateFileA", 7),
-    ("CreateFileW", 7),
-    ("CreateProcessA", 10),
-    ("CreateProcessW", 10),
-    ("CreateThread", 6),
-    ("DeleteFileA", 1),
-    ("DeleteFileW", 1),
-    ("ExitProcess", 1),
-    ("FreeLibrary", 1),
-    ("GetLastError", 0),
-    ("GetModuleHandleA", 1),
-    ("GetModuleHandleW", 1),
-    ("GetProcAddress", 2),
-    ("GetStdHandle", 1),
-    ("HeapAlloc", 3),
-    ("HeapFree", 3),
-    ("LoadLibraryA", 1),
-    ("LoadLibraryW", 1),
-    ("MessageBoxA", 4),
-    ("MessageBoxW", 4),
-    ("ReadFile", 5),
-    ("RegOpenKeyExA", 5),
-    ("RegSetValueExA", 6),
-    ("ShellExecuteA", 6),
-    ("ShellExecuteW", 6),
-    ("Sleep", 1),
-    ("VirtualAlloc", 4),
-    ("VirtualFree", 3),
-    ("VirtualProtect", 4),
-    ("WinExec", 2),
-    ("WriteFile", 5),
-    ("abort", 0),
-    ("accept", 3),
-    ("access", 2),
-    ("atoi", 1),
-    ("atol", 1),
-    ("bind", 3),
-    ("bzero", 2),
-    ("calloc", 2),
-    ("chdir", 1),
-    ("chmod", 2),
-    ("close", 1),
-    ("closedir", 1),
-    ("connect", 3),
-    ("dispatch_async", 2),
-    ("dispatch_once", 2),
-    ("dispatch_sync", 2),
-    ("dlclose", 1),
-    ("dlopen", 2),
-    ("dlsym", 2),
-    ("dup", 1),
-    ("dup2", 2),
-    ("execl", 2),
-    ("execlp", 2),
-    ("execv", 2),
-    ("execve", 3),
-    ("execvp", 2),
-    ("exit", 1),
-    ("fclose", 1),
-    ("fcntl", 2),
-    ("fdopen", 2),
-    ("feof", 1),
-    ("ferror", 1),
-    ("fflush", 1),
-    ("fgetc", 1),
-    ("fgets", 3),
-    ("fileno", 1),
-    ("fopen", 2),
-    ("fork", 0),
-    ("fprintf", 2),
-    ("fputc", 2),
-    ("fputs", 2),
-    ("fread", 4),
-    ("free", 1),
-    ("freeaddrinfo", 1),
-    ("freopen", 3),
-    ("fscanf", 2),
-    ("fseek", 3),
-    ("fstat", 2),
-    ("ftell", 1),
-    ("fwrite", 4),
-    ("getaddrinfo", 4),
-    ("getcwd", 2),
-    ("getenv", 1),
-    ("gethostbyname", 1),
-    ("getline", 3),
-    ("getpid", 0),
-    ("getppid", 0),
-    ("gets", 1),
-    ("getsockopt", 5),
-    ("getuid", 0),
-    ("htonl", 1),
-    ("htons", 1),
-    ("inet_addr", 1),
-    ("inet_ntop", 4),
-    ("inet_pton", 3),
-    ("ioctl", 2),
-    ("isatty", 1),
-    ("kill", 2),
-    ("listen", 2),
-    ("lseek", 3),
-    ("lstat", 2),
-    ("malloc", 1),
-    ("memchr", 3),
-    ("memcmp", 3),
-    ("memcpy", 3),
-    ("memmove", 3),
-    ("memset", 3),
-    ("mkdir", 2),
-    ("mmap", 6),
-    ("mprotect", 3),
-    ("munmap", 2),
-    ("nanosleep", 2),
-    ("ntohl", 1),
-    ("ntohs", 1),
-    ("objc_autoreleasePoolPop", 1),
-    ("objc_autoreleasePoolPush", 0),
-    ("objc_autoreleaseReturnValue", 1),
-    ("objc_getClass", 1),
-    ("objc_msgSend", 2),
-    ("objc_release", 1),
-    ("objc_retain", 1),
-    ("objc_retainAutoreleasedReturnValue", 1),
-    ("open", 2),
-    ("opendir", 1),
-    ("perror", 1),
-    ("pipe", 1),
-    ("popen", 2),
-    ("posix_spawn", 6),
-    ("posix_spawnp", 6),
-    ("pread", 4),
-    ("printf", 1),
-    ("pthread_create", 4),
-    ("pthread_join", 2),
-    ("pthread_mutex_init", 2),
-    ("pthread_mutex_lock", 1),
-    ("pthread_mutex_unlock", 1),
-    ("ptrace", 4),
-    ("putchar", 1),
-    ("puts", 1),
-    ("pwrite", 4),
-    ("qsort", 4),
-    ("raise", 1),
-    ("rand", 0),
-    ("read", 3),
-    ("readdir", 1),
-    ("readlink", 3),
-    ("realloc", 2),
-    ("realpath", 2),
-    ("recv", 4),
-    ("recvfrom", 6),
-    ("recvmsg", 3),
-    ("remove", 1),
-    ("rename", 2),
-    ("rmdir", 1),
-    ("scanf", 1),
-    ("select", 5),
-    ("send", 4),
-    ("sendmsg", 3),
-    ("sendto", 6),
-    ("setenv", 3),
-    ("setsockopt", 5),
-    ("setuid", 1),
-    ("signal", 2),
-    ("sleep", 1),
-    ("snprintf", 3),
-    ("socket", 3),
-    ("sprintf", 2),
-    ("srand", 1),
-    ("sscanf", 2),
-    ("stack_chk_fail", 0),
-    ("stat", 2),
-    ("strcasecmp", 2),
-    ("strcat", 2),
-    ("strchr", 2),
-    ("strcmp", 2),
-    ("strcpy", 2),
-    ("strdup", 1),
-    ("strerror", 1),
-    ("strlcat", 3),
-    ("strlcpy", 3),
-    ("strlen", 1),
-    ("strncasecmp", 3),
-    ("strncat", 3),
-    ("strncmp", 3),
-    ("strncpy", 3),
-    ("strndup", 2),
-    ("strnlen", 2),
-    ("strrchr", 2),
-    ("strstr", 2),
-    ("strtok", 2),
-    ("strtol", 3),
-    ("strtoul", 3),
-    ("syscall", 1),
-    ("sysctl", 6),
-    ("system", 1),
-    ("time", 1),
-    ("tolower", 1),
-    ("toupper", 1),
-    ("umask", 1),
-    ("uname", 1),
-    ("unlink", 1),
-    ("unsetenv", 1),
-    ("usleep", 1),
-    ("vfprintf", 3),
-    ("vprintf", 2),
-    ("vsnprintf", 4),
-    ("vsprintf", 3),
-    ("waitpid", 3),
-    ("wcscpy", 2),
-    ("wcslen", 1),
-    ("write", 3),
+const TABLE: &[(&str, &str)] = &[
+    ("CloseHandle", "int(void *)"),
+    (
+        "CreateFileA",
+        "void *(const char *, uint, uint, void *, uint, uint, void *)",
+    ),
+    (
+        "CreateFileW",
+        "void *(const wchar_t *, uint, uint, void *, uint, uint, void *)",
+    ),
+    (
+        "CreateProcessA",
+        "int(const char *, char *, void *, void *, int, uint, void *, const char *, void *, void *)",
+    ),
+    (
+        "CreateProcessW",
+        "int(const wchar_t *, wchar_t *, void *, void *, int, uint, void *, const wchar_t *, void *, void *)",
+    ),
+    (
+        "CreateThread",
+        "void *(void *, ulong, void *, void *, uint, uint *)",
+    ),
+    ("DeleteFileA", "int(const char *)"),
+    ("DeleteFileW", "int(const wchar_t *)"),
+    ("ExitProcess", "void(uint)"),
+    ("FreeLibrary", "int(void *)"),
+    ("GetLastError", "uint(void)"),
+    ("GetModuleHandleA", "void *(const char *)"),
+    ("GetModuleHandleW", "void *(const wchar_t *)"),
+    ("GetProcAddress", "void *(void *, const char *)"),
+    ("GetStdHandle", "void *(uint)"),
+    ("HeapAlloc", "void *(void *, uint, ulong)"),
+    ("HeapFree", "int(void *, uint, void *)"),
+    ("LoadLibraryA", "void *(const char *)"),
+    ("LoadLibraryW", "void *(const wchar_t *)"),
+    (
+        "MessageBoxA",
+        "int(void *, const char *, const char *, uint)",
+    ),
+    (
+        "MessageBoxW",
+        "int(void *, const wchar_t *, const wchar_t *, uint)",
+    ),
+    ("ReadFile", "int(void *, void *, uint, uint *, void *)"),
+    (
+        "RegOpenKeyExA",
+        "int(void *, const char *, uint, uint, void **)",
+    ),
+    (
+        "RegSetValueExA",
+        "int(void *, const char *, uint, uint, const uchar *, uint)",
+    ),
+    (
+        "ShellExecuteA",
+        "void *(void *, const char *, const char *, const char *, const char *, int)",
+    ),
+    (
+        "ShellExecuteW",
+        "void *(void *, const wchar_t *, const wchar_t *, const wchar_t *, const wchar_t *, int)",
+    ),
+    ("Sleep", "void(uint)"),
+    ("VirtualAlloc", "void *(void *, ulong, uint, uint)"),
+    ("VirtualFree", "int(void *, ulong, uint)"),
+    ("VirtualProtect", "int(void *, ulong, uint, uint *)"),
+    ("WinExec", "uint(const char *, uint)"),
+    (
+        "WriteFile",
+        "int(void *, const void *, uint, uint *, void *)",
+    ),
+    ("abort", "void(void)"),
+    ("accept", "int(int, void *, uint *)"),
+    ("access", "int(const char *, int)"),
+    ("atoi", "int(const char *)"),
+    ("atol", "long(const char *)"),
+    ("bind", "int(int, const void *, uint)"),
+    ("bzero", "void(void *, ulong)"),
+    ("calloc", "void *(ulong, ulong)"),
+    ("chdir", "int(const char *)"),
+    ("chmod", "int(const char *, ushort)"),
+    ("close", "int(int)"),
+    ("closedir", "int(void *)"),
+    ("connect", "int(int, const void *, uint)"),
+    ("dispatch_async", "void(void *, void *)"),
+    ("dispatch_once", "void(long *, void *)"),
+    ("dispatch_sync", "void(void *, void *)"),
+    ("dlclose", "int(void *)"),
+    ("dlopen", "void *(const char *, int)"),
+    ("dlsym", "void *(void *, const char *)"),
+    ("dup", "int(int)"),
+    ("dup2", "int(int, int)"),
+    ("execl", "int(const char *, const char *, ...)"),
+    ("execlp", "int(const char *, const char *, ...)"),
+    ("execv", "int(const char *, char **)"),
+    ("execve", "int(const char *, char **, char **)"),
+    ("execvp", "int(const char *, char **)"),
+    ("exit", "void(int)"),
+    ("fclose", "int(FILE *)"),
+    ("fcntl", "int(int, int, ...)"),
+    ("fdopen", "FILE *(int, const char *)"),
+    ("feof", "int(FILE *)"),
+    ("ferror", "int(FILE *)"),
+    ("fflush", "int(FILE *)"),
+    ("fgetc", "int(FILE *)"),
+    ("fgets", "char *(char *, int, FILE *)"),
+    ("fileno", "int(FILE *)"),
+    ("fopen", "FILE *(const char *, const char *)"),
+    ("fork", "int(void)"),
+    ("fprintf", "int(FILE *, const char *, ...)"),
+    ("fputc", "int(int, FILE *)"),
+    ("fputs", "int(const char *, FILE *)"),
+    ("fread", "ulong(void *, ulong, ulong, FILE *)"),
+    ("free", "void(void *)"),
+    ("freeaddrinfo", "void(void *)"),
+    ("freopen", "FILE *(const char *, const char *, FILE *)"),
+    ("fscanf", "int(FILE *, const char *, ...)"),
+    ("fseek", "int(FILE *, long, int)"),
+    ("fstat", "int(int, void *)"),
+    ("ftell", "long(FILE *)"),
+    ("fwrite", "ulong(const void *, ulong, ulong, FILE *)"),
+    (
+        "getaddrinfo",
+        "int(const char *, const char *, const void *, void **)",
+    ),
+    ("getcwd", "char *(char *, ulong)"),
+    ("getenv", "char *(const char *)"),
+    ("gethostbyname", "void *(const char *)"),
+    ("getline", "long(char **, ulong *, FILE *)"),
+    ("getpid", "int(void)"),
+    ("getppid", "int(void)"),
+    ("gets", "char *(char *)"),
+    ("getsockopt", "int(int, int, int, void *, uint *)"),
+    ("getuid", "uint(void)"),
+    ("htonl", "uint(uint)"),
+    ("htons", "ushort(ushort)"),
+    ("inet_addr", "uint(const char *)"),
+    ("inet_ntop", "const char *(int, const void *, char *, uint)"),
+    ("inet_pton", "int(int, const char *, void *)"),
+    ("ioctl", "int(int, ulong, ...)"),
+    ("isatty", "int(int)"),
+    ("kill", "int(int, int)"),
+    ("listen", "int(int, int)"),
+    ("lseek", "long(int, long, int)"),
+    ("lstat", "int(const char *, void *)"),
+    ("malloc", "void *(ulong)"),
+    ("memchr", "void *(const void *, int, ulong)"),
+    ("memcmp", "int(const void *, const void *, ulong)"),
+    ("memcpy", "void *(void *, const void *, ulong)"),
+    ("memmove", "void *(void *, const void *, ulong)"),
+    ("memset", "void *(void *, int, ulong)"),
+    ("mkdir", "int(const char *, ushort)"),
+    ("mmap", "void *(void *, ulong, int, int, int, long)"),
+    ("mprotect", "int(void *, ulong, int)"),
+    ("munmap", "int(void *, ulong)"),
+    ("nanosleep", "int(const void *, void *)"),
+    ("ntohl", "uint(uint)"),
+    ("ntohs", "ushort(ushort)"),
+    ("objc_autoreleasePoolPop", "void(void *)"),
+    ("objc_autoreleasePoolPush", "void *(void)"),
+    ("objc_autoreleaseReturnValue", "void *(void *)"),
+    ("objc_getClass", "void *(const char *)"),
+    ("objc_msgSend", "void *(void *, const char *, ...)"),
+    ("objc_release", "void(void *)"),
+    ("objc_retain", "void *(void *)"),
+    ("objc_retainAutoreleasedReturnValue", "void *(void *)"),
+    ("open", "int(const char *, int, ...)"),
+    ("opendir", "void *(const char *)"),
+    ("perror", "void(const char *)"),
+    ("pipe", "int(int *)"),
+    ("popen", "FILE *(const char *, const char *)"),
+    (
+        "posix_spawn",
+        "int(int *, const char *, const void *, const void *, char **, char **)",
+    ),
+    (
+        "posix_spawnp",
+        "int(int *, const char *, const void *, const void *, char **, char **)",
+    ),
+    ("pread", "long(int, void *, ulong, long)"),
+    ("printf", "int(const char *, ...)"),
+    (
+        "pthread_create",
+        "int(void *, const void *, void *, void *)",
+    ),
+    ("pthread_join", "int(void *, void **)"),
+    ("pthread_mutex_init", "int(void *, const void *)"),
+    ("pthread_mutex_lock", "int(void *)"),
+    ("pthread_mutex_unlock", "int(void *)"),
+    ("ptrace", "int(int, int, void *, int)"),
+    ("putchar", "int(int)"),
+    ("puts", "int(const char *)"),
+    ("pwrite", "long(int, const void *, ulong, long)"),
+    ("qsort", "void(void *, ulong, ulong, void *)"),
+    ("raise", "int(int)"),
+    ("rand", "int(void)"),
+    ("read", "long(int, void *, ulong)"),
+    ("readdir", "void *(void *)"),
+    ("readlink", "long(const char *, char *, ulong)"),
+    ("realloc", "void *(void *, ulong)"),
+    ("realpath", "char *(const char *, char *)"),
+    ("recv", "long(int, void *, ulong, int)"),
+    ("recvfrom", "long(int, void *, ulong, int, void *, uint *)"),
+    ("recvmsg", "long(int, void *, int)"),
+    ("remove", "int(const char *)"),
+    ("rename", "int(const char *, const char *)"),
+    ("rmdir", "int(const char *)"),
+    ("scanf", "int(const char *, ...)"),
+    ("select", "int(int, void *, void *, void *, void *)"),
+    ("send", "long(int, const void *, ulong, int)"),
+    ("sendmsg", "long(int, const void *, int)"),
+    (
+        "sendto",
+        "long(int, const void *, ulong, int, const void *, uint)",
+    ),
+    ("setenv", "int(const char *, const char *, int)"),
+    ("setsockopt", "int(int, int, int, const void *, uint)"),
+    ("setuid", "int(uint)"),
+    ("signal", "void *(int, void *)"),
+    ("sleep", "uint(uint)"),
+    ("snprintf", "int(char *, ulong, const char *, ...)"),
+    ("socket", "int(int, int, int)"),
+    ("sprintf", "int(char *, const char *, ...)"),
+    ("srand", "void(uint)"),
+    ("sscanf", "int(const char *, const char *, ...)"),
+    ("stack_chk_fail", "void(void)"),
+    ("stat", "int(const char *, void *)"),
+    ("strcasecmp", "int(const char *, const char *)"),
+    ("strcat", "char *(char *, const char *)"),
+    ("strchr", "char *(const char *, int)"),
+    ("strcmp", "int(const char *, const char *)"),
+    ("strcpy", "char *(char *, const char *)"),
+    ("strdup", "char *(const char *)"),
+    ("strerror", "char *(int)"),
+    ("strlcat", "ulong(char *, const char *, ulong)"),
+    ("strlcpy", "ulong(char *, const char *, ulong)"),
+    ("strlen", "ulong(const char *)"),
+    ("strncasecmp", "int(const char *, const char *, ulong)"),
+    ("strncat", "char *(char *, const char *, ulong)"),
+    ("strncmp", "int(const char *, const char *, ulong)"),
+    ("strncpy", "char *(char *, const char *, ulong)"),
+    ("strndup", "char *(const char *, ulong)"),
+    ("strnlen", "ulong(const char *, ulong)"),
+    ("strrchr", "char *(const char *, int)"),
+    ("strstr", "char *(const char *, const char *)"),
+    ("strtok", "char *(char *, const char *)"),
+    ("strtol", "long(const char *, char **, int)"),
+    ("strtoul", "ulong(const char *, char **, int)"),
+    ("syscall", "int(int, ...)"),
+    ("sysctl", "int(int *, uint, void *, ulong *, void *, ulong)"),
+    ("system", "int(const char *)"),
+    ("time", "long(long *)"),
+    ("tolower", "int(int)"),
+    ("toupper", "int(int)"),
+    ("umask", "ushort(ushort)"),
+    ("uname", "int(void *)"),
+    ("unlink", "int(const char *)"),
+    ("unsetenv", "int(const char *)"),
+    ("usleep", "int(uint)"),
+    ("vfprintf", "int(FILE *, const char *, void *)"),
+    ("vprintf", "int(const char *, void *)"),
+    ("vsnprintf", "int(char *, ulong, const char *, void *)"),
+    ("vsprintf", "int(char *, const char *, void *)"),
+    ("waitpid", "int(int, int *, int)"),
+    ("wcscpy", "wchar_t *(wchar_t *, const wchar_t *)"),
+    ("wcslen", "ulong(const wchar_t *)"),
+    ("write", "long(int, const void *, ulong)"),
 ];
 
 #[cfg(test)]
@@ -260,6 +376,20 @@ mod tests {
     }
 
     #[test]
+    fn every_prototype_parses() {
+        for (name, p) in TABLE {
+            let proto = parse(p).unwrap_or_else(|| panic!("{name}: bad prototype {p}"));
+            assert!(!proto.ret.is_empty(), "{name}: no return type");
+            for a in &proto.params {
+                assert!(
+                    !a.is_empty() && *a != "void",
+                    "{name}: bad parameter in {p}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn import_spellings_resolve() {
         assert_eq!(arity("_getaddrinfo"), Some(4));
         assert_eq!(arity("_write$NOCANCEL"), Some(3));
@@ -268,6 +398,22 @@ mod tests {
         assert_eq!(arity("___snprintf_chk"), Some(5));
         assert_eq!(arity("___stack_chk_fail"), Some(0));
         assert_eq!(arity("ReadFile"), Some(5));
+        assert_eq!(arity("_printf"), Some(1));
         assert_eq!(arity("_no_such_function"), None);
+    }
+
+    #[test]
+    fn types() {
+        let p = prototype("_strlen").expect("strlen");
+        assert_eq!(
+            (p.ret, p.params.as_slice(), p.variadic),
+            ("ulong", &["const char *"][..], false)
+        );
+        let p = prototype("_printf").expect("printf");
+        assert!(p.variadic);
+        let p = prototype("___sprintf_chk").expect("sprintf_chk");
+        assert_eq!(p.params, ["char *", "int", "ulong", "const char *"]);
+        assert!(p.variadic);
+        assert_eq!(prototype("_exit").map(|p| p.ret), Some("void"));
     }
 }

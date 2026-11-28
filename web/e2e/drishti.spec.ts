@@ -196,6 +196,10 @@ async function compareEngines(page: Page) {
     await rows.first().click();
     await expect(page.locator('.cmp-sheet')).toBeVisible();
     expect(await page.locator('.cmp-pane').count()).toBeGreaterThan(0);
+    // Drishti's own decompiler is always one of the panes, with code.
+    const own = page.locator('.cmp-pane', { has: page.locator('.cmp-pane-head b', { hasText: 'Drishti' }) });
+    await expect(own).toBeVisible();
+    await expect(own.locator('.cmp-line').first()).toBeVisible({ timeout: 30_000 });
     await expectNoHorizontalScroll(page);
   }
 }

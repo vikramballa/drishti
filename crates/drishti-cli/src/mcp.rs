@@ -59,6 +59,12 @@ fn tools() -> Value {
             &["path", "addr"]
         ),
         tool(
+            "decompile",
+            "C pseudocode for the function at (or containing) an address, from Drishti's own decompiler (in-process; no Ghidra/Java/Python needed): recovered types and prototype, if/while/switch structure, string literals, library-call names. Also returns metrics (lines, gotos, casts). `name` may be given instead of `addr`.",
+            json!({"path": path, "addr": addr, "name": {"type": "string", "description": "Function name, e.g. main"}}),
+            &["path"]
+        ),
+        tool(
             "disassemble",
             "Disassemble `count` instructions starting at an address.",
             json!({"path": path, "addr": addr, "count": {"type": "integer", "default": 40}}),
@@ -776,6 +782,42 @@ impl Server {
                         s += "… truncated (function too large)\n";
                         break;
                     }
+                }
+                s
+            }
+            "decompile" => {
+                let entry = match a.get("name").and_then(Value::as_str) {
+                    Some(n) if a.get("addr").is_none() => {
+                        let n = n.trim_start_matches('_');
+                        l.analysis
+                            .functions
+                            .iter()
+                            .find(|f| f.name.trim_start_matches('_') == n)
+                            .map(|f| f.entry)
+                            .with_context(|| format!("no function named {n}"))?
+                    }
+                    _ => {
+                        let at = addr()?;
+                        l.analysis
+                            .function_at(at)
+                            .or_else(|| l.analysis.function_containing(at))
+                            .context("no function at that address")?
+                            .entry
+                    }
+                };
+                let o = drishti_decompile::decompile(&l.img, &l.analysis, entry)
+                    .map_err(|e| anyhow!(e))?;
+                let mut s = o.code.clone();
+                s += &format!(
+                    "\n// {} lines, {} gotos, {} casts, {} variables, {} blocks\n",
+                    o.metrics.lines,
+                    o.metrics.gotos,
+                    o.metrics.casts,
+                    o.metrics.variables,
+                    o.metrics.blocks
+                );
+                for w in &o.warnings {
+                    s += &format!("// warning: {w}\n");
                 }
                 s
             }

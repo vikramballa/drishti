@@ -500,12 +500,25 @@ dependencies = [
  "clap",
  "drishti-analysis",
  "drishti-bundle",
+ "drishti-decompile",
  "drishti-disasm",
  "drishti-ir",
  "drishti-loader",
  "drishti-model",
  "drishti-server",
  "serde_json",
+]
+
+[[package]]
+name = "drishti-decompile"
+version = "0.1.0"
+dependencies = [
+ "drishti-analysis",
+ "drishti-disasm",
+ "drishti-ir",
+ "drishti-loader",
+ "drishti-model",
+ "serde",
 ]
 
 [[package]]
@@ -578,6 +591,7 @@ dependencies = [
  "axum",
  "drishti-analysis",
  "drishti-bundle",
+ "drishti-decompile",
  "drishti-disasm",
  "drishti-loader",
  "drishti-model",

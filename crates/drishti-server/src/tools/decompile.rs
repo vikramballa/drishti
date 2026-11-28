@@ -1,5 +1,5 @@
-//! Readable C-like code for one function, from Ghidra (headless) or
-//! radare2, on demand. Results are cached per (file, engine, version,
+//! Readable C-like code for one function, from Drishti's own decompiler
+//! (`engine=core`, in-process), Ghidra (headless), angr or radare2, on demand. Results are cached per (file, engine, version,
 //! address). Ghidra keeps one project per file, so only the first request
 //! pays for the import (a few seconds for small programs, a few minutes
 //! for very large apps); later functions take a few seconds each.
@@ -120,13 +120,18 @@ pub async fn decompile(
             })));
         }
     }
+    // Drishti's own decompiler runs in-process: nothing to install, no
+    // sandboxed tool, a few milliseconds per function, so no task or cache.
+    if q.engine.as_deref() == Some("core") {
+        return Ok(Json(core(s, addr).await));
+    }
     // Default: Ghidra when installed, else radare2. angr is opt-in: it is a
     // Python engine, so it starts slower and is used when asked for.
     let engine: &'static str = match q.engine.as_deref() {
         Some("ghidra") => "ghidra",
         Some("radare2") => "radare2",
         Some("angr") => "angr",
-        Some(_) => return Err(bad("engine must be ghidra, radare2 or angr")),
+        Some(_) => return Err(bad("engine must be core, ghidra, radare2 or angr")),
         None if def("ghidra").and_then(locate).is_some() => "ghidra",
         None => "radare2",
     };
@@ -207,6 +212,39 @@ pub async fn decompile(
     Ok(Json(
         json!({"status": "queued", "engine": engine, "first_time": first}),
     ))
+}
+
+/// `engine=core`: Drishti's decompiler (`drishti-decompile`) on the session's
+/// own image and analysis, on a blocking thread.
+async fn core(s: Arc<Session>, addr: u64) -> Value {
+    let r = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let img = s.image.as_deref().ok_or("no image")?;
+        let a = s
+            .analysis
+            .as_ref()
+            .ok_or("the file has not been analysed")?;
+        let entry = a
+            .function_at(addr)
+            .or_else(|| a.function_containing(addr))
+            .map(|f| f.entry)
+            .ok_or_else(|| format!("no function at {addr:#x}"))?;
+        let t0 = std::time::Instant::now();
+        let o = drishti_decompile::decompile(img, a, entry)?;
+        let m = drishti_decompile::to_model(&o);
+        Ok(json!({
+            "status": "done", "engine": "core", "version": env!("CARGO_PKG_VERSION"),
+            "addr": Addr(entry), "name": o.name, "signature": o.signature,
+            "code": m.code, "line_map": m.line_map, "variables": m.variables,
+            "warnings": m.warnings, "metrics": o.metrics,
+            "duration_ms": t0.elapsed().as_millis() as u64, "quality": "drishti",
+        }))
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"status": "failed", "engine": "core", "message": e}),
+        Err(e) => json!({"status": "failed", "engine": "core", "message": e.to_string()}),
+    }
 }
 
 fn ghidra_imported(_st: &Shared, sha: &str) -> bool {

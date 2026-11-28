@@ -113,3 +113,90 @@ fn concurrent_requests_load_a_binary_once() {
     drop(srv);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `GET /binaries/{sha}/decompile?engine=core`: Drishti's own decompiler
+/// answers in-process (no task, no external tool) with code, a line map and
+/// metrics, in the same shape as the Ghidra/angr results the UI shows.
+#[test]
+fn core_engine_decompiles_over_http() {
+    let corpus =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/out/switches-arm64-O0");
+    let Some(file) = Some(corpus).filter(|p| p.is_file()).or_else(sample) else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("drishti-srv-core-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let port = free_port();
+    let log = dir.join("server.log");
+    let out = std::fs::File::create(&log).expect("log file");
+    let child = Command::new(env!("CARGO_BIN_EXE_drishti"))
+        .args(["serve", "--port", &port.to_string(), "--data"])
+        .arg(dir.join("data"))
+        .stdout(Stdio::from(out.try_clone().expect("dup")))
+        .stderr(Stdio::from(out))
+        .spawn()
+        .expect("spawn drishti serve");
+    let srv = Server { child, log };
+    let t0 = Instant::now();
+    while http(port, "GET", "/api/v1/health", "").is_none() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "server did not start"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let body = format!(r#"{{"path":"{}","analyze":true}}"#, file.display());
+    let (st, resp) = http(port, "POST", "/api/v1/binaries/open", &body).expect("open");
+    assert_eq!(st, 200, "{resp}");
+    let v: serde_json::Value = serde_json::from_str(&resp).expect("json");
+    let sha = v["binary_id"].as_str().expect("binary_id").to_string();
+
+    // The function list answers once the analysis is done (409 until then).
+    let path = format!("/api/v1/binaries/{sha}/functions?limit=50&sort=size");
+    let rows = loop {
+        let (st, resp) = http(port, "GET", &path, "").expect("functions");
+        if st == 200 {
+            let v: serde_json::Value = serde_json::from_str(&resp).expect("json");
+            break v["items"].as_array().cloned().unwrap_or_default();
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(120),
+            "analysis: {st} {resp}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let f = rows
+        .iter()
+        .find(|r| r["thunk"] == false && r["insns"].as_u64().unwrap_or(0) > 4)
+        .expect("a real function");
+    let addr = f["entry"].as_str().expect("entry");
+    let (st, resp) = http(
+        port,
+        "GET",
+        &format!("/api/v1/binaries/{sha}/decompile?addr={addr}&engine=core"),
+        "",
+    )
+    .expect("decompile");
+    assert_eq!(st, 200, "{resp}");
+    let d: serde_json::Value = serde_json::from_str(&resp).expect("json");
+    assert_eq!(d["status"], "done", "{d}");
+    assert_eq!(d["engine"], "core");
+    assert!(d["code"].as_str().is_some_and(|c| c.contains('{')), "{d}");
+    assert!(
+        d["line_map"].as_array().is_some_and(|l| !l.is_empty()),
+        "{d}"
+    );
+    assert!(d["metrics"]["lines"].as_u64().unwrap_or(0) > 0, "{d}");
+    // An unknown engine is a 400, not a crash.
+    let (st, _) = http(
+        port,
+        "GET",
+        &format!("/api/v1/binaries/{sha}/decompile?addr={addr}&engine=nope"),
+        "",
+    )
+    .expect("bad engine");
+    assert_eq!(st, 400);
+    drop(srv);
+    let _ = std::fs::remove_dir_all(&dir);
+}

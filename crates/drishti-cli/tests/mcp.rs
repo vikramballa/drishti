@@ -127,6 +127,7 @@ fn mcp_stdio_round_trip() {
         "open_binary",
         "list_functions",
         "function",
+        "decompile",
         "disassemble",
         "xrefs_to",
         "strings",
@@ -178,6 +179,19 @@ fn mcp_stdio_round_trip() {
     assert!(!err && text.lines().count() >= 4, "{text}");
     let (err, _) = m.tool(8, "xrefs_to", json!({"path": path, "addr": addr}));
     assert!(!err);
+
+    // decompile: Drishti's own decompiler, by address and by name.
+    let (err, text) = m.tool(9, "decompile", json!({"path": path, "addr": addr}));
+    assert!(!err, "{text}");
+    assert!(
+        text.contains("Drishti core decompiler") && text.contains('{') && text.contains("gotos"),
+        "{text}"
+    );
+    let (err, text) = m.tool(10, "decompile", json!({"path": path, "name": "main"}));
+    assert!(!err, "{text}");
+    assert!(text.contains("main("), "{text}");
+    let (err, _) = m.tool(11, "decompile", json!({"path": path, "name": "no_such_fn"}));
+    assert!(err, "an unknown name is an error");
 
     // The data-collection inventory runs and reports in plain words.
     let (err, text) = m.tool(20, "data_inventory", json!({"path": path}));

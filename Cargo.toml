@@ -7,6 +7,7 @@ default-members = [
     "crates/drishti-bundle",
     "crates/drishti-cli",
     "crates/drishti-analysis",
+    "crates/drishti-decompile",
     "crates/drishti-disasm",
     "crates/drishti-ir",
     "crates/drishti-loader",

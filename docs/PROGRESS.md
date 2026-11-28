@@ -1,6 +1,6 @@
 # Progress
 
-Updated 2026-11-14 (Day 1: commit, fuzz, tag).
+Updated 2026-11-24 (Phase 6 complete).
 
 ## Phase 0 — Foundations ✅ (adapted)
 - [x] Rust workspace (`crates/*`), web app, `Makefile` (instead of `justfile`)
@@ -342,3 +342,29 @@ Requested features (6) analysed; built the three that reuse existing infra end-t
 - `drishti frames` prints saves and `= / ≠ <table>` per function, plus JSON `slots`, `unwind`, `unwind_agrees`, `shrink_wrapped`.
 - **Fuzz**: loader target now exercises unwind lookups. Seeding with ELF/PE/Mach-O samples found 4 pre-existing crashes, all fixed: goblin PE `.pdata` slice past EOF (bounds-checked before use), goblin Mach-O `LC_MAIN` overflow (pre-checked), ELF section alignment overflow, `Image::offset_to_va`/`va_to_offset` overflow. Final 15-min run: 392,623 execs, 0 crashes.
 - **Gate:** `make check` exit 0 (37 suites), `make e2e` 5/5.
+
+### 2026-11-23 — Phase 6, first half: own decompiler (B6 types + B7 `drishti-decompile`) (DECISIONS #103–110)
+- **New crate `crates/drishti-decompile`** (prep → SSA → build → types → structure → print, ~3k lines, no new dependency). `drishti decompile FILE NAME|ADDR` now uses it by default (`--json`, `--lines` for the line map, `--all [--limit N] [--show]` for a whole-binary summary; `--engine r2` keeps radare2). Output follows the schema's `Decompilation` (`to_model`, engine `core`).
+- **Acceptance (spec Phase 6): output for ≥ 95% of corpus functions at -O0 without crashing** — measured **76/76 at -O0 and 348/348 overall** (netclient + switches × arm64/x86-64 × O0–Os, stripped copies included), 0 panics (`crates/drishti-decompile/tests/corpus.rs`, part of `cargo test`). Real apps: **Telegram 250,076 / 250,081 functions** (the 5 are > 20,000 instructions, refused by design), 0 panics, 60 s, peak footprint 297 MB (the analysis alone); Claude's Electron Framework 40,000 / 40,000 sampled, 0 panics.
+- What -O0 output looks like: `decrypt` comes out as `while (local_20 < local_10) { local_8[local_20] ^= local_11; local_20++; }`; `state_machine` with `while (*local_10 != 0)`, `else if` chain, `*local_10 == 'G'`, no goto; `main` with `printf("%d %d %d %d %s %d %s\n", …7 args)` (Apple variadic stack arguments), `ops[local_48 & 1](3, 4)`, `local_70 = local_50[1]`, string literals, the stack-protector check. -O2 `dense` → `if (a1 > 8) return -1; return g_…[a1];`.
+- **B6 type recovery v1** (`types.rs`) + **signature database with full prototypes** (`drishti-analysis/src/sigdb.rs`: `prototype()`, `Proto { ret, params, variadic }`; `arity()` derived from it). `strlen(const char *)` & co. type their arguments at call sites; returns typed from the callee.
+- **SSA fixes** (DECISIONS #105): renamer stack-pop bug (silent wrong values), `Extract`/`Concat` kept, `Store` width, per-op addresses. Regression test added.
+- **Known limits (second half of Phase 6):** jump-table `switch` is printed as `goto *jump_table` with labels; gotos remain where loops have several exits (x86 -O1+ `switches`: 10–12 gotos per binary, arm64 4, netclient 0–2); bulk speed on Chromium-scale code is ~6 ms/function (callee-signature recovery dominates; Telegram 0.24 ms); no Compare-view engine yet; no recompilation benchmark yet.
+
+### 2026-11-24 — Phase 6 complete: switch recovery, structuring v2, core everywhere, B10 benchmark (DECISIONS #111–119)
+- **Switch recovery** (`drishti-decompile/src/switch.rs`): jump tables are read back by evaluating the kept jump-target expression for each index the bounds check allows; case labels are source values, the check's other arm is `default`. x86 `state_machine` at -O0 and -O2 now prints `switch (v3) { case 0: … case 3: return 1; }` with no goto. Found on the way: the x86 lifter read `jmp reg`/`call reg` targets as 8 bits (#112).
+- **Structuring v2, SAILR-style** (#113): loop-exit duplication, copied no-return tails, `if (a || b)` from duplicated branches, common arm tails hoisted, jump threading undone (shared test block), switch-in-loop as `if` chain when a case leaves the loop, no dead code after a loop that never breaks. **Corpus gotos 51 → 0** (bound ≤ 2 per binary is now a test). **Telegram: 250,076 / 250,081 functions, 0 panics, gotos 224,099 → 165,753 (−26 %), 50 s, peak footprint 316 MB (baseline 306 MB, +3 %, within the 10 % budget).** Electron Framework (5,000-function sample): gotos 60,149 → 44,099, same 45.9 s.
+- **Correctness fixes found by running the output** (#115, #116): unsigned comparisons printed with signed casts (`parse_port` returned 0 for `"0"`), `(uint)(char)x` for a zero extension, x86 `rol` silently missing (unknown instructions left their outputs unchanged — now clobbered; `rol`/`ror` lifted and difftested against Unicorn), `g_1[…]` for a small offset. **Output is now deterministic** (φ placement followed hash order; same binary printed different variable numbers run to run — also true before today; test `output_is_deterministic`).
+- **Core output compiles on its own** (#117): `extern` declarations for globals (function-pointer tables typed as such), flag helpers folded (`cmn`+`b.ls` carry → unsigned compare), intrinsics as valid identifiers. `tests/recompile.rs`: all 174 corpus functions pass `cc -fsyntax-only`.
+- **Core is an engine** (#118): server `decompile?engine=core` (in-process, ms), Compare view **Drishti** pane (always present), Code view **Drishti** button, MCP `decompile` (by address or name). Tests: `tests/server.rs::core_engine_decompiles_over_http`, MCP round trip, e2e asserts the Drishti pane.
+- **B10 benchmark** (#119): `python3 -I bench/decompilers.py` → `bench/report.md` + `bench/results.json`. 174 functions × 3 engines on 20 corpus binaries (switches + netclient × arm64/x86-64 × -O0…-Os):
+
+  | engine | gotos | recompiles | behaviour | + binary's data |
+  |---|---|---|---|---|
+  | core | **0** | **174/174** | **74/82** | **82/82** |
+  | Ghidra 12.2 | 15 | 88/174 | 64/82 | 78/82 |
+  | angr | 7 | 157/174 | 60/82 | 68/82 |
+
+  Core's 8 strict behaviour failures are all `dense` at -O1+ (a lookup table in the binary's data); with that data supplied all pass. Ghidra mostly fails to recompile on undeclared `PTR_…`/`DAT_…`/named globals, and its arm64 -O1+ `mix` runs with wrong results; angr has VEX helpers left in (`arm64g_calculate_condition`), and wrong results on x86 -O1+ `state_machine` and `parse_port`. Harness fairness: per-engine type preludes (Ghidra `undefined4`/`CONCAT44`/`addrinfo`, angr `__ROL__`), Mach-O underscores and source symbols normalised for all engines.
+- **Spec Phase 6 acceptance met:** ≥ 95 % of -O0 corpus functions decompile without crashing (76/76; 348/348 overall incl. stripped); benchmark report with goto counts, recompilability and behaviour pass rates for core, Ghidra and angr is published.
+- **Still open (roadmap, not spec Phase 6):** B8 ObjC/Swift readability; B9 a dedicated Decompiler tab with CFG sync; bulk speed on Chromium-scale code (Electron: 45.9 s for a 5,000-function sample including the whole-file analysis; measured that lifting callers for the void/value decision is *not* the cost; a call-site-window rewrite gave no speedup and was reverted); globals' **data** (lookup tables) are declared, not emitted, so `dense` at -O1+ only runs with the binary's data supplied.
