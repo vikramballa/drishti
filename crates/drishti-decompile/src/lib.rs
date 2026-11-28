@@ -22,6 +22,7 @@
 pub mod ast;
 pub mod build;
 pub mod expr;
+pub mod objc;
 pub mod prep;
 pub mod print;
 pub mod structure;
@@ -73,6 +74,9 @@ pub struct Decompiler<'a> {
     ctx: AbiCtx<'a>,
     ret_widths: std::collections::HashMap<u64, u16>,
     arities: std::collections::HashMap<u64, Option<usize>>,
+    objc: Option<objc::Objc<'a>>,
+    /// Built on first use: address → symbol (data names in the output).
+    symbols: std::cell::OnceCell<std::collections::HashMap<u64, u32>>,
 }
 
 /// Functions larger than this are refused (time and memory bound).
@@ -87,7 +91,23 @@ impl<'a> Decompiler<'a> {
             ctx: AbiCtx::new(img, analysis)?,
             ret_widths: std::collections::HashMap::new(),
             arities: std::collections::HashMap::new(),
+            objc: objc::Objc::new(img),
+            symbols: std::cell::OnceCell::new(),
         })
+    }
+
+    /// Objective-C method names and selectors, when the image has them.
+    pub fn objc(&self) -> Option<&objc::Objc<'a>> {
+        self.objc.as_ref()
+    }
+
+    /// The readable name of the function at `entry` (`-[Class sel]` for an
+    /// Objective-C method, else what [`function`](Self::function) prints).
+    pub fn display_name(&self, entry: u64) -> String {
+        match self.objc.as_ref().and_then(|o| o.method(entry)) {
+            Some(m) => m.name.clone(),
+            None => prep::callee_name(self.img, self.analysis, entry),
+        }
     }
 
     /// Decompile the function at `entry`.
@@ -113,11 +133,22 @@ impl<'a> Decompiler<'a> {
                 t0 = std::time::Instant::now();
             }
         };
-        let (abi, _frame, sig) = self
+        let (abi, _frame, mut sig) = self
             .ctx
             .analyze(entry)
             .ok_or_else(|| format!("cannot lift the function at {entry:#x}"))?;
         mark("abi");
+        // An Objective-C method: its name and prototype come from the
+        // runtime metadata (B8), which is exact where recovery guesses.
+        let method = self.objc.as_ref().and_then(|o| o.method(entry)).cloned();
+        let enc = method
+            .as_ref()
+            .and_then(|m| m.types.as_deref())
+            .and_then(objc::encoding_signature);
+        if let Some((ret, params)) = &enc {
+            sig.params = params.len().min(abi.arg_regs().len());
+            sig.returns = *ret != "void";
+        }
         let mut cfg = Cfg::build(self.img, self.analysis, entry)
             .ok_or_else(|| format!("cannot build the CFG at {entry:#x}"))?;
         mark("cfg");
@@ -126,15 +157,23 @@ impl<'a> Decompiler<'a> {
             analysis: self.analysis,
             abi,
             ctx: &mut self.ctx,
-            returns: prep::callers_use_result(self.img, self.analysis, abi, entry)
-                .unwrap_or(sig.returns),
+            returns: match &enc {
+                Some(_) => sig.returns,
+                None => prep::callers_use_result(self.img, self.analysis, abi, entry)
+                    .unwrap_or(sig.returns),
+            },
             ret_widths: &mut self.ret_widths,
             arities: &mut self.arities,
+            objc: self.objc.as_ref(),
+            selref: None,
         };
         let calls = prep::prepare(&mut cfg, &mut env);
         mark("prep");
         let dom = Dom::compute(&cfg);
-        let name = prep::callee_name(self.img, self.analysis, entry);
+        let name = match &method {
+            Some(m) => objc::method_ident(&m.name),
+            None => prep::callee_name(self.img, self.analysis, entry),
+        };
         let mut f = ssa::SsaFn::build(&name, &cfg, &dom);
         mark("ssa");
         passes::copy_prop(&mut f);
@@ -145,18 +184,50 @@ impl<'a> Decompiler<'a> {
             eprintln!("{}", f.text());
         }
         let mut warnings: Vec<String> = ssa::verify(&f).into_iter().take(5).collect();
+        let img = self.img;
+        let fixed = |a: u64| -> bool {
+            if img.import_at(a).is_some() {
+                return true;
+            }
+            img.section_name(a).is_some_and(|s| {
+                let s = s.rsplit(',').next().unwrap_or(s);
+                matches!(
+                    s,
+                    "__objc_selrefs"
+                        | "__objc_classrefs"
+                        | "__objc_superrefs"
+                        | "__got"
+                        | "__auth_got"
+                )
+            })
+        };
         let mut body = build::Builder {
             f: &f,
             dom: &dom,
             abi,
             calls: &calls,
             params: sig.params,
+            fixed: &fixed,
         }
         .run();
         switch::recover(&mut body, &f, self.img);
         mark("build");
-        let img = self.img;
-        let types = types::infer(&body, &calls, &|va| print::c_string(img, va).is_some());
+        let mut types = types::infer(&body, &calls, &|va| print::c_string(img, va).is_some());
+        if let Some((ret, params)) = &enc {
+            types.ret = (*ret).to_string();
+            for (i, t) in params.iter().enumerate().take(body.nparams) {
+                if let Some(v) = types.var.get_mut(i) {
+                    *v = (*t).to_string();
+                }
+                if let Some(v) = body.vars.get_mut(i) {
+                    match i {
+                        0 => v.name = "self".into(),
+                        1 => v.name = "_cmd".into(),
+                        _ => {}
+                    }
+                }
+            }
+        }
         mark("types");
         let call_targets: Vec<Option<u64>> = calls.iter().map(|c| c.target).collect();
         let ast = structure::structure(&mut body, &f, &dom, &call_targets);
@@ -170,6 +241,8 @@ impl<'a> Decompiler<'a> {
             name.clone(),
             entry,
         )
+        .with_objc(self.objc.as_ref(), method.as_ref().map(|m| m.name.clone()))
+        .with_symbols(self.symbols.get_or_init(|| print::symbol_index(img)))
         .function(&ast);
         mark("print");
         let signature = printed.code.lines().nth(1).unwrap_or_default().to_string();

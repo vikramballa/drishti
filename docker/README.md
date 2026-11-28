@@ -34,6 +34,47 @@ DRISHTI_WORKER_IMAGE=drishti-ghidra docker/run-worker.sh IN OUT
 - `--pids-limit`, `--memory`, `--cpus`
 - a wall-clock `timeout` (the container has no built-in deadline)
 
+## The server dispatching through the workers (C2)
+
+`drishti serve --tools docker` (or `DRISHTI_TOOLS_BACKEND=docker`) makes the
+server run **Ghidra and angr inside these images** instead of as sandboxed
+host subprocesses (`crates/drishti-server/src/tools/docker.rs`). The worker
+contract is unchanged (`tools::run`, the task queue, the result cache):
+
+- every `run-worker.sh` setting is applied: `--network none`, `--read-only`,
+  `--tmpfs /tmp`, a non-root `--user` (the owner of the data directory, so
+  results stay readable; never root), `--cap-drop ALL`,
+  `no-new-privileges`, the default seccomp profile (embedded in the binary
+  and written to the data directory), pid/memory/CPU limits;
+- host paths are mounted at the **same** path inside the container — the
+  run's work directory read-write, every input and script the arguments name
+  read-only — so the adapters' arguments are not rewritten. macOS paths are
+  mounted under both spellings (`/var/…` and `/private/var/…`);
+- environment values go through an `--env-file` (mode 0600, deleted after
+  the run), never the command line;
+- on timeout the container is killed by name (`docker kill`), not just the
+  `docker` client;
+- the cached result's tool version is the image id (`docker-<id>`), so a
+  rebuilt image does not reuse old results.
+
+Engines without an image (radare2, JADX, …) keep the subprocess sandbox.
+Settings → Tools shows the backend and which images are built.
+
+Acceptance test through the dispatch path itself (needs Docker and the
+`drishti-angr` image):
+
+```sh
+DRISHTI_DOCKER_TEST=1 cargo test -p drishti-server dispatched_worker_has_no_network
+```
+
+It runs code in the dispatched angr worker and requires a connection to a raw
+IP to fail, the work directory to be writable and the image to be read-only.
+Verified 2026-11-28 (Docker 29.6.2): passes; an angr decompile of
+`netclient`'s `parse_port` through `--tools docker` returns the same C as the
+host engine, with version `docker-c1113849cb04`. The Ghidra image was not
+rebuilt in that session (it needs the full Rust + JDK + Ghidra build); it
+uses the same dispatch path.
+
 ## Verifying the sandbox
 
 ```sh

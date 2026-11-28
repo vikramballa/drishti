@@ -68,6 +68,13 @@ fn hand_picked_instructions_match() {
         0xdac0_0020,    // rbit x0, x1
         0xb378_1c20,    // bfi x0, x1, #8, #8
         0x937f_fc20,    // asr x0, x1, #63
+        0x9340_7c40,    // sxtw x0, w2
+        0x9340_3c40,    // sxth x0, w2
+        0x9340_1c40,    // sxtb x0, w2
+        0x1300_1c40,    // sxtb w0, w2
+        0x1300_3c40,    // sxth w0, w2
+        0x5300_1c40,    // uxtb w0, w2
+        0x5300_3c40,    // uxth w0, w2
         0xf81f_0c22,    // str x2, [x1, #-16]!
         0xf841_0420,    // ldr x0, [x1], #16
         0x7880_7020,    // ldursh x0, [x1, #7]

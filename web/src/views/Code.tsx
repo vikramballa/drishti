@@ -32,7 +32,7 @@ export function Operands({ ins }: { ins: Insn }) {
   );
 }
 
-export function InsnRow({ ins, selected, onSelect, showBytes }: { ins: Insn; selected: boolean; onSelect: (a: string) => void; showBytes: boolean }) {
+export function InsnRow({ ins, selected, onSelect, showBytes, noHelp }: { ins: Insn; selected: boolean; onSelect: (a: string) => void; showBytes: boolean; noHelp?: boolean }) {
   const help = mnemonicHelp(ins.mnemonic, binary.value?.file.arch);
   return (
     <>
@@ -45,7 +45,7 @@ export function InsnRow({ ins, selected, onSelect, showBytes }: { ins: Insn; sel
           <span class="ic" onClick={(e) => { if (ins.targets?.length) { e.stopPropagation(); goAddr(ins.targets[0]); } }}>; {ins.comment}</span>
         )}
       </div>
-      {selected && help && <div class="ihelp">{ins.mnemonic} — {help}</div>}
+      {selected && help && !noHelp && <div class="ihelp">{ins.mnemonic} — {help}</div>}
     </>
   );
 }
@@ -256,6 +256,7 @@ function FunctionListing({ f, sel, setSel, showBytes }: { f: FunctionDetail; sel
           <button class="primary" onClick={() => setExplain(true)} title="Plain-language explanation from the AI"><Icon name="sparkle" size={14} /> Explain</button>
           <button onClick={() => promptAnnotate(sha, f.entry, 'rename_function', f.name)}>Rename</button>
           <button onClick={() => sel && promptAnnotate(sha, sel, 'comment', '')} disabled={!sel}>Comment</button>
+          <button onClick={() => go({ view: 'decompile', addr: f.entry })} title="Readable code side by side with the instructions and the flow graph, linked">Decompiler</button>
           <button onClick={() => go({ view: 'graph', addr: f.entry })}>Graph</button>
           <button onClick={() => go({ view: 'hex', addr: sel ?? f.entry })}>Hex</button>
           <button class={panel ? 'on' : ''} onClick={() => setPanel(!panel)}>Refs</button>

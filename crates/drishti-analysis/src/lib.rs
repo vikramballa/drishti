@@ -25,6 +25,7 @@ use drishti_loader::Image;
 use std::collections::{HashMap, HashSet};
 
 pub mod abi;
+pub mod fasthash;
 pub mod passes;
 pub mod sigdb;
 pub mod ssa;

@@ -180,6 +180,41 @@ test('desktop: data & sensors and rules pages', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+/** Decompiler tab (B9): C, instructions and the block map stay in sync. */
+async function decompilerTab(page: Page) {
+  await page.getByRole('group', { name: 'Detail level' }).getByRole('button', { name: 'Expert' }).click();
+  const nav = page.locator('nav.sidenav');
+  await nav.getByRole('link', { name: 'Functions' }).click();
+  await openFunction(page, 'main');
+  await nav.getByRole('link', { name: 'Decompiler' }).click();
+  await expect(page).toHaveURL(/\/decompile/);
+  const line = page.locator('.decomp-lines .c-line.mapped').nth(2);
+  await expect(line).toBeVisible({ timeout: 30_000 });
+  // A C line lights up the instructions it came from, and their block.
+  await line.click();
+  await expect(line).toHaveClass(/sel/);
+  expect(await page.locator('.decomp-listing .insn.sel').count()).toBeGreaterThan(0);
+  expect(await page.locator('.gnode.mini.sel').count()).toBeGreaterThan(0);
+  // An instruction finds its line again.
+  const insn = page.locator('.decomp-listing .insn.sel').first();
+  const addr = await insn.getAttribute('data-addr');
+  await page.locator('.decomp-listing .insn').first().click();
+  await page.locator(`.decomp-listing .insn[data-addr="${addr}"]`).click();
+  expect(await page.locator('.decomp-lines .c-line.sel').count()).toBeGreaterThan(0);
+  // The right pane toggles to the IR.
+  await page.getByRole('tablist', { name: 'Right pane' }).getByRole('tab', { name: 'IR' }).click();
+  await expect(page.locator('.decomp-listing .ir-grp').first()).toBeVisible();
+  await expectNoHorizontalScroll(page);
+}
+
+test('desktop: decompiler tab', async ({ page }) => {
+  const errors = watchErrors(page);
+  await fresh(page);
+  await upload(page);
+  await decompilerTab(page);
+  expect(errors).toEqual([]);
+});
+
 /** Engines compared: the disagreement list and the synced pseudocode panes. */
 async function compareEngines(page: Page) {
   // The comparison lives in the Expert-only technical views.

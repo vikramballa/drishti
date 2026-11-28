@@ -3,8 +3,8 @@
 Full spec: PROJECT_SPEC.md (read the relevant section before each task).
 Progress: docs/PROGRESS.md · Daily checklist: docs/DAILY_PLAN.md · Next steps: docs/ROADMAP.md · Decisions: docs/DECISIONS.md · Architecture: docs/ARCHITECTURE.md
 
-## Current state (2026-11-24)
-Spec phases 0–6 done. **Phase 6 complete** (2026-11-24): own C decompiler `drishti-decompile` with switch recovery + SAILR-style structuring (corpus gotos 0, Telegram −26 %), signedness-exact printing, deterministic output, `engine=core` in server / Compare / Code view / MCP `decompile`, B10 benchmark `bench/decompilers.py` → `bench/report.md` (DECISIONS #103–119). Phases 3–4 done except C2 Docker dispatch; Phase 7 partial; Phase 8 not started. Daily plan: Days 1–14 done, Day 15 (public release) open. Next: Day 15 release, or roadmap polish (B8 ObjC/Swift readability, B9 Decompiler tab, bulk speed on Chromium-scale code), then Phase 7.
+## Current state (2026-11-28)
+Spec phases 0–6 done, and their leftovers closed 2026-11-28 (DECISIONS #121–128): B8 Obj-C/Swift readability (`[recv sel:arg]`, `-[Class sel]` names + types from runtime metadata, in decompiler and analysis), bulk speed/memory on Chromium-scale code (Electron 0.7 ms/function, bulk peak 339 MB), B9 Decompiler tab (C ↔ instructions/IR ↔ CFG), C2 `drishti serve --tools docker`. Phase 6: own C decompiler `drishti-decompile` (DECISIONS #103–120). Phase 7 in progress (see docs/ROADMAP.md D1–D5); Phase 8 not started. Daily plan: Day 15 (public release) open.
 
 ## Commands
 - `make check`   fmt + clippy (-D warnings) + web typecheck + all tests + schema freshness
@@ -18,7 +18,7 @@ Spec phases 0–6 done. **Phase 6 complete** (2026-11-24): own C decompiler `dri
 - `drishti taint F` value-level taint (AArch64 + x86-64; AAPCS64 / SysV / Win64)
 - `make fuzz-all` all fuzz targets, FUZZ_SECONDS each (default 3600; needs nightly + cargo-fuzz)
 - `make schema`  regenerate schema/drishti.schema.json
-- `make serve`   run the server + UI on http://127.0.0.1:7878
+- `make serve`   run the server + UI on http://127.0.0.1:7878 (`drishti serve --tools docker`: Ghidra/angr in the hardened worker images; `DRISHTI_DOCKER_TEST=1 cargo test -p drishti-server dispatched_worker` checks them)
 - `drishti doc F` PDF provenance + safety, download origin
 - `drishti search F Q -m text|hex|regex|number|insn` advanced search (engine: drishti-disasm/src/search.rs)
 - `drishti app PATH [--json]` shred an app bundle (.app dir or .ipa): identity, main Mach-O, embedded frameworks, .appex extensions, third-party SDKs, capabilities, URL schemes (crate: drishti-bundle; app-shredder Phase A/B, DECISIONS #63)

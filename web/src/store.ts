@@ -3,7 +3,7 @@
 import { signal, computed } from '@preact/signals';
 import { api, BinaryDetail, connectEvents, invalidate, Job, ServerEvent } from './api';
 
-export type View = 'overview' | 'ask' | 'checks' | 'weakspots' | 'vet' | 'understand' | 'attention' | 'data' | 'rules' | 'details' | 'inside' | 'functions' | 'code' | 'graph' | 'hex' | 'strings' | 'imports' | 'exports' | 'callgraph' | 'notes' | 'settings' | 'search' | 'diff' | 'compare' | 'mac';
+export type View = 'overview' | 'ask' | 'checks' | 'weakspots' | 'vet' | 'understand' | 'attention' | 'data' | 'rules' | 'details' | 'inside' | 'functions' | 'code' | 'decompile' | 'graph' | 'hex' | 'strings' | 'imports' | 'exports' | 'callgraph' | 'notes' | 'settings' | 'search' | 'diff' | 'compare' | 'mac';
 export interface Route { sha: string | null; view: View; addr: string | null }
 
 function parse(): Route {
@@ -28,7 +28,7 @@ export function go(r: Partial<Route>) {
 
 /** Navigate to an address: functions open in code view. */
 export function goAddr(addr: string, view?: View) {
-  const v = view ?? (route.value.view === 'graph' || route.value.view === 'hex' ? route.value.view : 'code');
+  const v = view ?? (route.value.view === 'graph' || route.value.view === 'hex' || route.value.view === 'decompile' ? route.value.view : 'code');
   go({ addr, view: v });
 }
 

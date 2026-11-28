@@ -19,6 +19,7 @@ pub mod angr;
 pub mod classes;
 pub mod compare;
 pub mod decompile;
+pub mod docker;
 pub mod runners;
 pub mod source;
 
@@ -367,6 +368,13 @@ pub fn which(bin: &str) -> Option<PathBuf> {
 }
 
 pub fn locate(t: &ToolDef) -> Option<PathBuf> {
+    // Docker backend (C2): engines with a worker image run in it, whether
+    // or not they are also installed on the host.
+    if docker::active()
+        && let Some(p) = docker::locate(t.id)
+    {
+        return Some(p);
+    }
     // angr is a Python library, not an executable: its "binary" is the
     // interpreter of the venv Drishti installed it into (or DRISHTI_ANGR_PYTHON).
     if t.id == "angr" {
@@ -450,6 +458,10 @@ fn first_version(text: &str) -> Option<String> {
 
 /// Tool version (cached per executable modification time).
 pub async fn version(t: &ToolDef, bin: &Path) -> Option<String> {
+    if let Some(image) = docker::image_of(bin) {
+        // The image id: a rebuilt worker invalidates cached results.
+        return docker::image_id(image).map(|id| format!("docker-{id}"));
+    }
     let mtime = std::fs::metadata(bin).and_then(|m| m.modified()).ok()?;
     let cache = VERSIONS.get_or_init(Default::default);
     if let Ok(c) = cache.lock()
@@ -594,6 +606,9 @@ pub struct RunSpec<'a> {
 /// Run a tool in the sandbox. stdout/stderr go to files in `work`, so a
 /// chatty tool can't exhaust memory; the caller gets at most `stdout_cap`.
 pub async fn run(st: &Shared, spec: RunSpec<'_>) -> Result<Output, String> {
+    if docker::image_of(&spec.bin).is_some() {
+        return docker::run(spec, &tools_dir(st)).await;
+    }
     std::fs::create_dir_all(&spec.work).map_err(|e| e.to_string())?;
     let home = sandbox_home(st);
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
@@ -965,6 +980,7 @@ pub async fn list(axum::extract::State(st): axum::extract::State<Shared>) -> axu
         "tools": v,
         "sandbox": sandbox_available(),
         "allow_unsandboxed": unsandboxed_allowed(&st),
+        "backend": docker::status(),
         "online": crate::net::available(),
         "tasks": setup_tasks(),
     }))

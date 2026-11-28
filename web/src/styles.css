@@ -1005,3 +1005,23 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border: 1px solid var(--line2); 
 .ir-op { white-space: pre; color: var(--muted); padding-left: calc(9ch + 10px); }
 .ir-op.ir-intr { color: var(--warn); }
 @media (max-width: 700px) { .ir-op { padding-left: 2ch; } .ir-grp { padding: 3px 10px; } }
+
+/* Decompiler tab (B9): C | instructions-or-IR over a mini flow graph. */
+.decomp { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.decomp-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); flex: 1; min-height: 0; }
+.decomp-c { overflow: auto; min-height: 0; border-right: 1px solid var(--line); }
+.decomp-lines { max-height: none; }
+.decomp-asm { display: flex; flex-direction: column; min-height: 0; }
+.decomp-listing { flex: 1; min-height: 0; }
+.decomp-listing .lbl { cursor: pointer; }
+.decomp-listing .lbl.on { color: var(--warn); }
+.decomp-cfg { height: 220px; flex: none; border-top: 1px solid var(--line); overflow: hidden; position: relative; }
+.decomp-cfg .graph-wrap, .decomp-cfg > div { height: 100%; }
+.gnode.mini { cursor: pointer; }
+.gnode.mini text { font-size: 11px; }
+.gnode.mini.sel rect { fill: color-mix(in srgb, var(--warn) 22%, var(--panel)); }
+@media (max-width: 900px) {
+  .decomp-body { grid-template-columns: 1fr; grid-template-rows: auto auto; }
+  .decomp-c { border-right: none; border-bottom: 1px solid var(--line); max-height: 55vh; }
+  .decomp-listing { max-height: 45vh; }
+}

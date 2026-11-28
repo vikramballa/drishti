@@ -525,6 +525,18 @@ impl L<'_> {
                 if !sf && (immr > 31 || imms > 31) {
                     return None;
                 }
+                // sxtb/sxth/sxtw and uxtb/uxth (immr = 0, imms = 7/15/31):
+                // an extension of the low bits, said as one.
+                if immr == 0 && opc != 1 && matches!(imms, 7 | 15 | 31) && u32::from(w) > imms + 1 {
+                    let low = self.gpr(rn, imms as Width + 1, false);
+                    let r = if opc == 0 {
+                        self.sext(low, w)
+                    } else {
+                        self.zext(low, w)
+                    };
+                    self.set_gpr(rd, w, false, r);
+                    return Some(());
+                }
                 let (wm, tm) = bit_masks(n, imms, immr, false, u32::from(w))?;
                 let full = ones(u32::from(w));
                 let src = self.gpr(rn, w, false);

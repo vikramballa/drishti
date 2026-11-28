@@ -289,3 +289,85 @@ fn output_is_deterministic() {
         }
     }
 }
+
+/// B8: the whole Objective-C program, decompiled from a **stripped** build,
+/// reads with method names, message sends and Cocoa literals — on both
+/// architectures (AArch64 `__objc_stubs`, x86-64 `objc_msgSend` through the
+/// GOT) and both optimisation levels.
+#[test]
+fn objective_c_reads_like_the_source() {
+    for arch in ["arm64", "x86_64"] {
+        for opt in ["O0", "O2"] {
+            let p = corpus().join(format!("greeter-{arch}-{opt}.stripped"));
+            if !p.exists() {
+                // macOS-only sample; skipped elsewhere.
+                eprintln!("skipping: {} missing", p.display());
+                continue;
+            }
+            let img = drishti_loader::load_image(drishti_loader::open(&p).expect("open"), None)
+                .expect("load");
+            let a = analyze(&img, &Options::default(), &|_| {}, &AtomicBool::new(false))
+                .expect("analyze");
+            let mut d = drishti_decompile::Decompiler::new(&img, &a).expect("arch");
+            let mut all = String::new();
+            for f in &a.functions {
+                if f.is_thunk || f.insns == 0 || img.import_at(f.entry).is_some() {
+                    continue;
+                }
+                if let Ok(o) = d.function(f.entry) {
+                    all.push_str(&o.code);
+                }
+            }
+            let tag = format!("{arch}-{opt}");
+            for want in [
+                // Method names and prototypes from the runtime metadata.
+                "// -[Greeter greetTimes:into:]",
+                "void Greeter_greetTimes_into(id self, SEL _cmd, long a3, id a4)",
+                "// +[Greeter greeterWithName:]",
+                // (the linker merges the category into the class)
+                "// -[Greeter shout]",
+                // Message sends, including the class receivers.
+                "greetingForHour:",
+                "[Greeter greeterWithName:@\"Drishti\"]",
+                "[NSMutableArray array]",
+                "stringWithFormat:",
+                "addObject:",
+                "uppercaseString",
+                "@selector(shout)",
+                "@\"Good morning, %@\"",
+            ] {
+                assert!(all.contains(want), "{tag}: missing `{want}` in\n{all}");
+            }
+            // Runtime calls get their prototypes' arity, also through a GOT
+            // slot (`adrp x8; ldr x8, [x8, #off]; blr x8`).
+            assert!(
+                !all.contains("objc_release(local_30, "),
+                "{tag}: objc_release arity"
+            );
+            if opt == "O2" {
+                assert!(
+                    all.contains("[self greetingForHour:"),
+                    "{tag}: self receiver"
+                );
+                assert!(
+                    all.contains("[NSString stringWithFormat:"),
+                    "{tag}: class receiver"
+                );
+                assert!(all.contains("uppercaseString]"), "{tag}: send");
+                // No raw sends left in optimised code.
+                assert!(
+                    !all.contains("__undefined()"),
+                    "{tag}: clobbered selector register"
+                );
+                // x86-64 -O2 hoists a loop's selector into a stack slot
+                // (`local_40 = @selector(addObject:)`), which stays a C call.
+                if arch == "arm64" {
+                    assert!(
+                        !all.contains("objc_msgSend("),
+                        "{tag}: a send left as a C call"
+                    );
+                }
+            }
+        }
+    }
+}

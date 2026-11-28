@@ -36,6 +36,8 @@ pub struct CallInfo {
     /// The library prototype, when the signature database knows the callee.
     pub proto: Option<Proto>,
     pub indirect: bool,
+    /// An Objective-C message send (B8): how the selector is passed.
+    pub send: Option<crate::objc::Send>,
 }
 
 /// First temporary id the preparation pass allocates (well above anything
@@ -54,6 +56,11 @@ pub struct Env<'a, 'b> {
     /// Memo: integer arguments each callee takes (`None`: unknown — also
     /// remembered, so an unknown callee is not re-lifted at every call).
     pub arities: &'b mut HashMap<u64, Option<usize>>,
+    /// Objective-C metadata (Mach-O with `__objc_*` sections).
+    pub objc: Option<&'b crate::objc::Objc<'a>>,
+    /// The `__objc_selrefs` slot loaded into the selector register before
+    /// the call being emitted (set per call by `prepare`).
+    pub selref: Option<u64>,
 }
 
 /// Rewrite the CFG's IR in place. Returns the call table the `call#N`
@@ -104,6 +111,15 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
         // slots stored since the last call, by offset.
         let mut sp_tmp: HashMap<(bool, u32), i64> = HashMap::new();
         let mut stored: BTreeMap<i64, u16> = BTreeMap::new();
+        // Registers/temporaries loaded from an import's pointer slot in this
+        // block (`mov r12, [objc_msgSend@GOT]` … `call r12`).
+        let mut slot_loads: HashMap<(bool, u32), u64> = HashMap::new();
+        // Known constant values (`adrp x8, page` / `add t, x8, #off`), so a
+        // load's address is known when it is computed.
+        let mut known: HashMap<(bool, u32), u64> = HashMap::new();
+        // Registers loaded from a `__objc_selrefs` slot: the selector a
+        // following `objc_msgSend` sends (so its arity is known here).
+        let mut sel_loads: HashMap<(bool, u32), u64> = HashMap::new();
 
         for mut insn in insns {
             let addr = insn.addr;
@@ -119,6 +135,9 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                     continue;
                 }
             }
+            env.selref = args
+                .get(1)
+                .and_then(|r| sel_loads.get(&(true, u32::from(r.0))).copied());
             match &insn.op {
                 Op::Call { target } => {
                     let t = *target;
@@ -135,6 +154,7 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                         addr,
                         Some(t),
                         None,
+                        None,
                         &written,
                         extra,
                     );
@@ -144,6 +164,7 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                     continue;
                 }
                 Op::CallInd { target } => {
+                    let slot = key_of(target).and_then(|k| slot_loads.get(&k).copied());
                     let t = target.clone();
                     let mut pre = Vec::new();
                     let t = split_reads_var(t, addr, &mut fresh, &mut pre);
@@ -156,6 +177,7 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                         addr,
                         None,
                         Some(t),
+                        slot,
                         &written,
                         &BTreeMap::new(),
                     );
@@ -175,6 +197,7 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                         addr,
                         Some(t),
                         None,
+                        None,
                         &written,
                         &BTreeMap::new(),
                     );
@@ -184,6 +207,7 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                 Op::BranchInd { target } if !has_succs => {
                     // An indirect jump with no known successors: a tail call
                     // through a register or an import slot.
+                    let slot = key_of(target).and_then(|k| slot_loads.get(&k).copied());
                     let t = target.clone();
                     let mut pre = Vec::new();
                     let t = split_reads_var(t, addr, &mut fresh, &mut pre);
@@ -196,6 +220,7 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                         addr,
                         None,
                         Some(t),
+                        slot,
                         &written,
                         &BTreeMap::new(),
                     );
@@ -270,6 +295,52 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
                     }
                 }
             }
+            if let Some(d) = dest(&insn.op)
+                && let Some(k) = key_of(&Var::from(d))
+            {
+                let val = |v: &Var| -> Option<u64> {
+                    match v {
+                        Var::Const { value, .. } => Some(*value),
+                        _ => key_of(v).and_then(|j| known.get(&j).copied()),
+                    }
+                };
+                let value = match &insn.op {
+                    Op::Copy { a, .. } => val(a),
+                    Op::Bin {
+                        op: drishti_ir::BinOp::Add,
+                        a,
+                        b,
+                        ..
+                    } => val(a).zip(val(b)).map(|(x, y)| x.wrapping_add(y)),
+                    _ => None,
+                };
+                let slot = match &insn.op {
+                    Op::Load { addr: x, .. } => val(x).filter(|a| env.img.import_at(*a).is_some()),
+                    Op::Copy { a, .. } => key_of(a).and_then(|j| slot_loads.get(&j).copied()),
+                    _ => None,
+                };
+                let selref = match &insn.op {
+                    Op::Load { addr: x, .. } => val(x).filter(|a| {
+                        env.img
+                            .section_name(*a)
+                            .is_some_and(|s| s.ends_with("__objc_selrefs"))
+                    }),
+                    Op::Copy { a, .. } => key_of(a).and_then(|j| sel_loads.get(&j).copied()),
+                    _ => None,
+                };
+                match selref {
+                    Some(v) => sel_loads.insert(k, v),
+                    None => sel_loads.remove(&k),
+                };
+                match value {
+                    Some(v) => known.insert(k, v),
+                    None => known.remove(&k),
+                };
+                match slot {
+                    Some(sl) => slot_loads.insert(k, sl),
+                    None => slot_loads.remove(&k),
+                };
+            }
             let mut pre = Vec::new();
             split_reads(&mut insn.op, addr, &mut fresh, &mut pre);
             out.extend(pre);
@@ -283,6 +354,15 @@ pub fn prepare(cfg: &mut Cfg, env: &mut Env) -> Vec<CallInfo> {
         cfg.blocks[bi].insns = out;
     }
     calls
+}
+
+/// Identity of a register or temporary (for per-block tracking).
+fn key_of(v: &Var) -> Option<(bool, u32)> {
+    match v {
+        Var::Reg { id, .. } => Some((true, u32::from(id.0))),
+        Var::Temp { id, .. } => Some((false, *id)),
+        _ => None,
+    }
 }
 
 fn is_function(env: &Env, target: u64) -> bool {
@@ -306,6 +386,15 @@ pub fn callee_name(img: &Image, analysis: &Analysis, target: u64) -> String {
 
 /// `_printf$NOCANCEL` → `printf`; `memcpy@GLIBC_2.14` → `memcpy`.
 pub fn clean_name(raw: &str) -> String {
+    // Mangled Swift (`_$s10Foundation…`): module/type/member, not the `_`
+    // that precedes the `$`.
+    if let Some(s) = crate::objc::swift_ident(raw) {
+        return s;
+    }
+    // An Objective-C method named from the runtime metadata.
+    if (raw.starts_with("-[") || raw.starts_with("+[")) && raw.ends_with(']') {
+        return crate::objc::method_ident(raw);
+    }
     let n = raw.split(['$', '@']).next().unwrap_or(raw);
     let n = n.strip_prefix('_').unwrap_or(n);
     let s: String = n
@@ -334,11 +423,15 @@ fn emit_call(
     addr: u64,
     target: Option<u64>,
     ind: Option<Var>,
+    // For an indirect call: the import pointer slot the target was loaded
+    // from, which names the callee.
+    slot: Option<u64>,
     written: &[bool],
     stack: &BTreeMap<i64, u16>,
 ) {
     let args = env.abi.arg_regs();
-    let (name, proto) = match target {
+    let named = target.or(slot.filter(|s| env.img.import_at(*s).is_some()));
+    let (name, proto) = match named {
         Some(t) => {
             let name = callee_name(env.img, env.analysis, t);
             let raw = env
@@ -353,31 +446,81 @@ fn emit_call(
     };
     // Argument registers set up just before the call (leading run).
     let set_up = written.iter().take_while(|w| **w).count();
-    let n = match (&proto, target) {
-        (Some(p), _) if !p.variadic => p.params.len(),
-        (Some(p), _) => p.params.len().max(set_up),
-        (None, Some(t)) => {
-            let k = match env.arities.get(&t) {
-                Some(k) => *k,
-                None => {
-                    let k = env.ctx.callee_arity(t);
-                    env.arities.insert(t, k);
-                    k
-                }
-            };
-            k.unwrap_or(set_up)
+    let send = match (env.objc, named) {
+        (Some(o), Some(t)) => o.send_kind(env.img, t, &name),
+        _ => None,
+    };
+    let n = match (&send, &proto, target) {
+        // A selector stub sets the selector register itself: the receiver,
+        // then one argument per colon (from the third register on).
+        (Some(crate::objc::Send::Stub(sel)), ..) => {
+            let k = 2 + crate::objc::selector_arity(sel);
+            if crate::objc::Objc::variadic_selector(sel) {
+                k.max(set_up)
+            } else {
+                k
+            }
         }
-        (None, None) => set_up,
+        // `objc_msgSend(recv, sel, …)`: one argument per colon of the
+        // selector loaded just before; otherwise what the caller set up (the
+        // printer keeps as many as the selector has colons).
+        (Some(_), ..) => match env.selref.zip(env.objc).and_then(|(r, o)| o.selector_at(r)) {
+            Some(sel) if !crate::objc::Objc::variadic_selector(&sel) => {
+                2 + crate::objc::selector_arity(&sel)
+            }
+            _ => set_up.max(2),
+        },
+        (None, p, t) => match (p, t) {
+            (Some(p), _) if !p.variadic => p.params.len(),
+            (Some(p), _) => p.params.len().max(set_up),
+            (None, Some(t)) => {
+                let k = match env.arities.get(&t) {
+                    Some(k) => *k,
+                    None => {
+                        let k = env.ctx.callee_arity(t);
+                        env.arities.insert(t, k);
+                        k
+                    }
+                };
+                k.unwrap_or(set_up)
+            }
+            (None, None) => set_up,
+        },
     }
     .min(args.len());
     let mut ins: Vec<Var> = Vec::with_capacity(n + 1);
     if let Some(t) = ind {
         ins.push(t);
     }
-    ins.extend(args.iter().take(n).map(|r| Var::reg(*r)));
+    if matches!(send, Some(crate::objc::Send::Stub(_))) {
+        // Receiver, then the selector's arguments (x2, x3, …): x1 is the
+        // stub's business.
+        ins.extend(args.first().map(|r| Var::reg(*r)));
+        ins.extend(
+            args.iter()
+                .skip(2)
+                .take(n.saturating_sub(2))
+                .map(|r| Var::reg(*r)),
+        );
+    } else {
+        ins.extend(args.iter().take(n).map(|r| Var::reg(*r)));
+    }
     // Variadic arguments on the stack (Apple AArch64): `sp + 0, 8, 16, …`
-    // stored just before the call.
-    if proto.as_ref().is_some_and(|p| p.variadic) {
+    // stored just before the call. Message sends are not C variadics: their
+    // arguments follow the method's own (fixed) prototype in registers.
+    let variadic_send = match &send {
+        Some(crate::objc::Send::Stub(sel)) => crate::objc::Objc::variadic_selector(sel),
+        // Plain sends: the selector is only known after SSA; Apple AArch64
+        // passes a variadic tail on the stack, so collect what was stored
+        // there just before the call (the printer drops it otherwise).
+        Some(_) => true,
+        None => false,
+    };
+    let stack_variadic = match &send {
+        Some(_) => variadic_send,
+        None => proto.as_ref().is_some_and(|p| p.variadic),
+    };
+    if stack_variadic {
         let sp = env.abi.sp();
         let mut k = 0i64;
         while let Some(&w) = stack.get(&(k * 8)) {
@@ -406,6 +549,7 @@ fn emit_call(
     // The result: as wide as the callee returns it; a `void` callee only
     // clobbers the return register.
     let rw: Option<u16> = match (&proto, target) {
+        _ if send.is_some() => Some(64),
         (Some(p), _) => match p.ret {
             "void" => None,
             "int" | "uint" => Some(32),
@@ -420,8 +564,11 @@ fn emit_call(
     calls.push(CallInfo {
         target,
         name,
-        proto,
+        // A send's arguments follow the method, not `objc_msgSend`'s C
+        // prototype (which would type the first argument `const char *`).
+        proto: if send.is_some() { None } else { proto },
         indirect: target.is_none(),
+        send,
     });
     let ret = env.abi.ret();
     out.push(Insn::new(

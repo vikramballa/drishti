@@ -174,6 +174,12 @@ enum Cmd {
         /// Data directory (blobs, results, database).
         #[arg(long)]
         data: Option<PathBuf>,
+        /// Where external engines run: `sandbox` (a sandboxed subprocess,
+        /// the default) or `docker` (Ghidra and angr inside the hardened
+        /// worker images from `make docker-worker`; also
+        /// `DRISHTI_TOOLS_BACKEND=docker`).
+        #[arg(long)]
+        tools: Option<String>,
     },
     /// Run an MCP server on stdio so AI agents (e.g. Claude Code) can use Drishti.
     Mcp {
@@ -1357,7 +1363,18 @@ fn main() -> Result<()> {
                 t.elapsed() - ta
             );
         }
-        Cmd::Serve { host, port, data } => {
+        Cmd::Serve {
+            host,
+            port,
+            data,
+            tools,
+        } => {
+            match tools.as_deref() {
+                None => {}
+                Some("docker") => drishti_server::tools::docker::select(true),
+                Some("sandbox") => drishti_server::tools::docker::select(false),
+                Some(o) => anyhow::bail!("--tools must be `sandbox` or `docker`, not `{o}`"),
+            }
             let data = data.unwrap_or_else(drishti_server::default_data_dir);
             drishti_server::run(drishti_server::Config {
                 host,

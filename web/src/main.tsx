@@ -8,6 +8,7 @@ import { binary, binaryError, currentJob, go, goAddr, isMobile, loadBinary, mode
 import { Ask } from './views/Ask';
 import { CallGraph } from './views/CallGraph';
 import { Compare } from './views/Compare';
+import { Decompiler } from './views/Decompiler';
 import { Checks } from './views/Checks';
 import { WeakSpots } from './views/WeakSpots';
 import { Code } from './views/Code';
@@ -38,7 +39,7 @@ const UNDERSTAND: NavItem[] = [
 ];
 /** Technical views, Expert mode only. */
 const INVESTIGATE: NavItem[] = [
-  ['code', 'Code', 'code'], ['graph', 'Flow graph', 'graph'], ['callgraph', 'Calls', 'calls'], ['functions', 'Functions', 'functions'],
+  ['code', 'Code', 'code'], ['decompile', 'Decompiler', 'code'], ['graph', 'Flow graph', 'graph'], ['callgraph', 'Calls', 'calls'], ['functions', 'Functions', 'functions'],
   ['strings', 'Text inside', 'strings'], ['imports', 'Imports', 'imports'], ['exports', 'Exports', 'exports'], ['hex', 'Raw bytes', 'hex'],
   ['search', 'Search', 'search'], ['diff', 'Compare versions', 'diff'], ['compare', 'Engines compared', 'diff'],
 ];
@@ -52,7 +53,7 @@ const APP_FORMATS = ['macho', 'macho-fat', 'ipa', 'apk', 'dex', 'zip'];
 const ATTENTION_FORMATS = [...APP_FORMATS, 'hermes'];
 /** Formats the rules walker can read (ARM64 machine code). */
 const RULES_FORMATS = ['macho', 'macho-fat'];
-const CODE_VIEWS: View[] = ['code', 'graph', 'callgraph', 'functions'];
+const CODE_VIEWS: View[] = ['code', 'decompile', 'graph', 'callgraph', 'functions'];
 
 function GoTo({ inputRef }: { inputRef: { current: HTMLInputElement | null } }) {
   const [q, setQ] = useState('');
@@ -71,7 +72,7 @@ function GoTo({ inputRef }: { inputRef: { current: HTMLInputElement | null } }) 
     setQ('');
     inputRef.current?.blur();
     if (h.kind === 'string') go({ view: 'strings', addr: h.addr });
-    else goAddr(h.addr, route.value.view === 'graph' ? 'graph' : 'code');
+    else goAddr(h.addr, route.value.view === 'graph' || route.value.view === 'decompile' ? route.value.view : 'code');
   };
   return (
     <div class="goto">
@@ -127,6 +128,7 @@ function Body() {
     case 'understand': return <Understand />;
     case 'functions': return <Functions />;
     case 'code': return <Code key={k} />;
+    case 'decompile': return <Decompiler key={k} />;
     case 'graph': return <Graph />;
     case 'callgraph': return <CallGraph />;
     case 'hex': return <Hex />;
@@ -214,7 +216,7 @@ function App() {
   const understand = UNDERSTAND.filter(([v]) => (v !== 'inside' || !b || INSIDE_FORMATS.includes(fmt)) && (v !== 'weakspots' || native) && (v !== 'attention' || !b || ATTENTION_FORMATS.includes(fmt)) && ((v !== 'vet' && v !== 'understand' && v !== 'data') || !b || APP_FORMATS.includes(fmt)) && (v !== 'rules' || !b || RULES_FORMATS.includes(fmt)));
   const investigate = expert ? INVESTIGATE.filter(([v]) => native || DATA_VIEWS.includes(v)) : [];
   const link = (v: View) => `#/b/${r.sha}/${v}${r.addr && CODE_VIEWS.includes(v) && CODE_VIEWS.includes(r.view) ? `?a=${r.addr}` : ''}`;
-  const fnPanel = inBinary && !mobile && native && expert && (r.view === 'code' || r.view === 'graph' || r.view === 'callgraph');
+  const fnPanel = inBinary && !mobile && native && expert && (r.view === 'code' || r.view === 'decompile' || r.view === 'graph' || r.view === 'callgraph');
   const nav = (items: NavItem[]) => items.map(([v, l, ic]) => <a class={r.view === v ? 'on' : ''} href={link(v)} aria-current={r.view === v ? 'page' : undefined}><Icon name={ic} size={17} /><span>{l}</span></a>);
   const mobileMain: NavItem[] = [['overview', 'Summary', 'summary'], ['ask', 'Ask', 'ask'], ['checks', 'Checks', 'checks'], ...(expert && native ? [['code', 'Code', 'code'] as NavItem] : [['details', 'Details', 'details'] as NavItem])];
   return (

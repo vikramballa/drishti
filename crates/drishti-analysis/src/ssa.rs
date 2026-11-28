@@ -9,9 +9,9 @@
 //! definition in the corresponding predecessor). `verify` recomputes definition
 //! sites from the blocks, so it does not trust the bookkeeping.
 
+use crate::fasthash::{FastMap as HashMap, FastSet as HashSet};
 use crate::{Cfg, Dom, NONE};
 use drishti_ir::{BinOp, Op, Place, UnOp, Var, Width};
-use std::collections::{HashMap, HashSet};
 
 /// A variable before versioning: a register or a lifter temporary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -286,7 +286,7 @@ impl SsaFn {
     pub fn build(name: &str, cfg: &Cfg, dom: &Dom) -> SsaFn {
         let n = cfg.blocks.len();
         // 1. Lower every block to pre-SSA operations.
-        let mut widths: HashMap<VarKey, Width> = HashMap::new();
+        let mut widths: HashMap<VarKey, Width> = HashMap::default();
         let pre: Vec<Vec<(u64, PreOp)>> = (0..n)
             .map(|b| {
                 cfg.blocks[b]
@@ -298,11 +298,39 @@ impl SsaFn {
             .collect();
 
         // 2. φ placement: iterated dominance frontier of each variable's defs.
+        //    Registers get minimal SSA (a φ wherever definitions meet, also
+        //    for a value only live at the function's exit — the return
+        //    register — which no op reads explicitly). Lifter *temporaries*
+        //    are semi-pruned (Briggs et al.): only a temporary read in some
+        //    block before that block writes it can need a φ. Temporaries are
+        //    per-instruction scratch, so that is almost never; placing φs for
+        //    all of them (blocks × temporaries) cost ~150 MB on a
+        //    6,000-instruction function before dead-code elimination threw
+        //    every one away.
         let df = dom.frontier(cfg);
-        let mut defsites: HashMap<VarKey, Vec<usize>> = HashMap::new();
+        let mut globals: HashSet<VarKey> = HashSet::default();
+        {
+            let mut killed: HashSet<VarKey> = HashSet::default();
+            for ops in &pre {
+                killed.clear();
+                for (_, op) in ops {
+                    op.for_each_use(|k| {
+                        if !killed.contains(&k) {
+                            globals.insert(k);
+                        }
+                    });
+                    if let Some(k) = op.def_key() {
+                        killed.insert(k);
+                    }
+                }
+            }
+        }
+        let mut defsites: HashMap<VarKey, Vec<usize>> = HashMap::default();
         for (b, ops) in pre.iter().enumerate() {
             for (_, op) in ops {
-                if let Some(k) = op.def_key() {
+                if let Some(k) = op.def_key()
+                    && (matches!(k, VarKey::Reg(_)) || globals.contains(&k))
+                {
                     let e = defsites.entry(k).or_default();
                     if e.last() != Some(&b) {
                         e.push(b);
@@ -312,7 +340,7 @@ impl SsaFn {
         }
         // (var, block) → φ slot index in that block.
         let mut phi_var: Vec<Vec<VarKey>> = vec![Vec::new(); n];
-        let mut phi_at: HashMap<(VarKey, usize), usize> = HashMap::new();
+        let mut phi_at: HashMap<(VarKey, usize), usize> = HashMap::default();
         // In a fixed variable order: φ order decides value numbering, and
         // with it every name the decompiler prints (was hash order — the
         // same binary printed differently from run to run).
@@ -321,7 +349,7 @@ impl SsaFn {
         for k in keys {
             let sites = &defsites[&k];
             let mut work: Vec<usize> = sites.clone();
-            let mut done: HashSet<usize> = HashSet::new();
+            let mut done: HashSet<usize> = HashSet::default();
             while let Some(b) = work.pop() {
                 for &f in &df[b] {
                     if phi_at.contains_key(&(k, f)) {
@@ -346,8 +374,8 @@ impl SsaFn {
         let mut r = Renamer {
             defs: Vec::new(),
             widths,
-            stacks: HashMap::new(),
-            undef: HashMap::new(),
+            stacks: HashMap::default(),
+            undef: HashMap::default(),
             entry_undefs: Vec::new(),
             phi_args: vec![Vec::new(); n],
             entry: cfg.entry,
@@ -623,6 +651,38 @@ enum Ref {
 }
 
 impl PreOp {
+    /// The variables this operation reads.
+    fn for_each_use(&self, mut f: impl FnMut(VarKey)) {
+        let mut r = |x: &Ref| {
+            if let Ref::V(k) = x {
+                f(*k);
+            }
+        };
+        match self {
+            PreOp::Copy { a, .. }
+            | PreOp::Un { a, .. }
+            | PreOp::Ext { a, .. }
+            | PreOp::Extract { a, .. } => r(a),
+            PreOp::Load { addr, .. } => r(addr),
+            PreOp::Bin { a, b, .. } => {
+                r(a);
+                r(b);
+            }
+            PreOp::Concat { hi, lo, .. } => {
+                r(hi);
+                r(lo);
+            }
+            PreOp::Store { addr, a, .. } => {
+                r(addr);
+                r(a);
+            }
+            PreOp::CallInd { target } | PreOp::Opaque { target } => r(target),
+            PreOp::CBranch { cond, .. } => r(cond),
+            PreOp::Intrinsic { ins, .. } => ins.iter().for_each(r),
+            PreOp::Call { .. } | PreOp::Branch { .. } | PreOp::Return | PreOp::Undef { .. } => {}
+        }
+    }
+
     fn def_key(&self) -> Option<VarKey> {
         match self {
             PreOp::Copy { dst, .. }
@@ -984,7 +1044,7 @@ impl Renamer {
 /// operand dominates the φ's block. Runs to a fixpoint, then renumbers.
 fn simplify_trivial_phis(cfg: &Cfg, dom: &Dom, blocks: &mut [SsaBlock], defs: &mut Vec<DefInfo>) {
     for _ in 0..4 {
-        let mut sub: HashMap<V, Operand> = HashMap::new();
+        let mut sub: HashMap<V, Operand> = HashMap::default();
         for (bi, b) in blocks.iter().enumerate() {
             for op in &b.insns {
                 let SsaOp::Phi { dst, args } = op else {

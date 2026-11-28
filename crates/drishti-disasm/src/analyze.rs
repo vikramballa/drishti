@@ -12,7 +12,7 @@
 use crate::arch::{A64Op, Decoded, Flow, decode_a64, decode_x86, sext, x86_bits};
 use crate::xrefs::{XrefTable, Xrefs};
 use drishti_loader::Image;
-use drishti_model::{Arch, EdgeKind, NameSource, SymbolKind, XrefKind};
+use drishti_model::{Arch, EdgeKind, Format, NameSource, SymbolKind, XrefKind};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -130,6 +130,24 @@ pub struct Analysis {
     by_from: Vec<u32>,
     pub stats: Stats,
     opts: Options,
+    /// Function-symbol index, built on the first [`Analysis::cfg`] call and
+    /// shared by every later one (rebuilding it per call cost O(symbols)
+    /// each time — the bulk of decompiling a large framework).
+    sym_index: std::sync::OnceLock<std::sync::Arc<SymIndex>>,
+}
+
+/// Address → position in `img.exports` followed by `img.symbols` of the
+/// first function symbol there (12 bytes per entry, names stay in the image).
+type SymIndex = HashMap<u64, u32>;
+
+fn sym_index(img: &Image) -> SymIndex {
+    let mut m: SymIndex = HashMap::new();
+    for (i, s) in img.exports.iter().chain(img.symbols.iter()).enumerate() {
+        if matches!(s.kind, SymbolKind::Function | SymbolKind::Export) && !s.name.is_empty() {
+            m.entry(s.addr.0).or_insert(i as u32);
+        }
+    }
+    m
 }
 
 impl Analysis {
@@ -152,6 +170,7 @@ impl Analysis {
             by_from,
             stats,
             opts,
+            sym_index: Default::default(),
         }
     }
 
@@ -194,7 +213,11 @@ impl Analysis {
     /// Rebuild the CFG of the function at `entry` (blocks + edges).
     pub fn cfg(&self, img: &Image, entry: u64) -> Option<Vec<Block>> {
         self.function_at(entry)?;
-        let mut ctx = Ctx::new(img, &self.opts, Some(&self.functions)).ok()?;
+        let idx = self
+            .sym_index
+            .get_or_init(|| std::sync::Arc::new(sym_index(img)))
+            .clone();
+        let mut ctx = Ctx::new(img, &self.opts, Some(&self.functions), Some(idx)).ok()?;
         Some(ctx.explore(entry).blocks)
     }
 }
@@ -410,7 +433,10 @@ struct Ctx<'a> {
     known: HashSet<u64>,
     /// Final function list (on-demand CFG rebuilds).
     known_sorted: Option<&'a [Func]>,
-    sym_names: HashMap<u64, String>,
+    sym_names: std::sync::Arc<SymIndex>,
+    /// Objective-C method implementations → `-[Class sel]` (names that
+    /// survive stripping); only filled for a full analysis of a Mach-O.
+    objc_names: HashMap<u64, String>,
     thunk_cache: HashMap<u64, Option<u32>>,
     noreturn_cache: HashMap<u64, bool>,
     /// Functions proven no-return by interprocedural propagation.
@@ -423,16 +449,21 @@ impl<'a> Ctx<'a> {
         img: &'a Image,
         opts: &'a Options,
         known_sorted: Option<&'a [Func]>,
+        sym_names: Option<std::sync::Arc<SymIndex>>,
     ) -> Result<Self, AnalyzeError> {
-        let mut sym_names: HashMap<u64, String> = HashMap::new();
-        for s in img.exports.iter().chain(img.symbols.iter()) {
-            if matches!(s.kind, SymbolKind::Function | SymbolKind::Export) && !s.name.is_empty() {
-                sym_names
-                    .entry(s.addr.0)
-                    .or_insert_with(|| s.display_name().to_string());
-            }
-        }
+        let full = sym_names.is_none();
+        let sym_names = sym_names.unwrap_or_else(|| std::sync::Arc::new(sym_index(img)));
+        let objc_names = if full && matches!(img.format, Format::Macho | Format::MachoFat) {
+            drishti_loader::objc::Names::new(img)
+                .methods()
+                .into_iter()
+                .map(|(a, m)| (a, m.name))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         Ok(Ctx {
+            objc_names,
             img,
             scratch: Scratch::default(),
             dec: Isadec::new(img)?,
@@ -454,9 +485,21 @@ impl<'a> Ctx<'a> {
                 .is_some_and(|f| f.binary_search_by_key(&a, |x| x.entry).is_ok())
     }
 
+    /// The function symbol's display name at `a`, if there is one.
+    fn sym_name(&self, a: u64) -> Option<String> {
+        let i = *self.sym_names.get(&a)? as usize;
+        let n = self.img.exports.len();
+        let s = if i < n {
+            self.img.exports.get(i)
+        } else {
+            self.img.symbols.get(i - n)
+        }?;
+        Some(s.display_name().to_string())
+    }
+
     fn name_of_target(&mut self, t: u64) -> Option<String> {
-        if let Some(n) = self.sym_names.get(&t) {
-            return Some(n.clone());
+        if let Some(n) = self.sym_name(t) {
+            return Some(n);
         }
         if let Some(s) = self.img.import_at(t) {
             return Some(s.display_name().to_string());
@@ -1350,10 +1393,12 @@ impl Driver<'_, '_> {
             .max()
             .unwrap_or(entry)
             .saturating_sub(entry);
-        let (name, src, is_thunk) = if let Some(n) = self.ctx.sym_names.get(&entry) {
-            (n.clone(), NameSource::Symbol, ex.thunk_import.is_some())
+        let (name, src, is_thunk) = if let Some(n) = self.ctx.sym_name(entry) {
+            (n, NameSource::Symbol, ex.thunk_import.is_some())
         } else if let Some(i) = ex.thunk_import.and_then(|i| img.imports.get(i as usize)) {
             (i.display_name().to_string(), NameSource::Symbol, true)
+        } else if let Some(m) = self.ctx.objc_names.get(&entry) {
+            (m.clone(), NameSource::Symbol, false)
         } else if Some(entry) == img.entry {
             ("entry".to_string(), NameSource::Engine, false)
         } else {
@@ -1609,7 +1654,7 @@ pub fn analyze(
         .collect();
     seeds.sort_unstable();
     seeds.dedup();
-    let mut ctx = Ctx::new(img, opts, None)?;
+    let mut ctx = Ctx::new(img, opts, None, None)?;
     ctx.known.extend(seeds.iter().copied());
     let mut d = Driver {
         ctx,
@@ -1734,6 +1779,7 @@ pub fn analyze(
         by_from,
         stats,
         opts: opts.clone(),
+        sym_index: Default::default(),
     })
 }
 

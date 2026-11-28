@@ -96,6 +96,10 @@ pub struct Builder<'a> {
     pub calls: &'a [CallInfo],
     /// Recovered integer parameter count.
     pub params: usize,
+    /// Addresses whose contents never change once the program is loaded
+    /// (import slots, Objective-C selector and class references): a load
+    /// from one is a constant and may be repeated at every use.
+    pub fixed: &'a dyn Fn(u64) -> bool,
 }
 
 struct Use {
@@ -485,20 +489,28 @@ impl<'a> Builder<'a> {
                     }
                     SsaOp::Load { dst, addr: x } => {
                         let e = opnd(x, 64, &mut m, &mut a, &mut tree, &mut remaining);
-                        let here = match x {
-                            Operand::V(v) => spoff.get(*v as usize).copied().flatten(),
-                            Operand::C(_) => None,
-                        };
-                        let r = Reads {
-                            first: ii,
-                            stack: here
-                                .map(|o| vec![(o, i64::from(dst.width / 8).max(1))])
-                                .unwrap_or_default(),
-                            other: here.is_none(),
-                            call: false,
-                        };
-                        m = Some(Reads::merge(m.take(), &r));
-                        def = Some((dst.v, E::Mem(Box::new(e), dst.width)));
+                        if let E::C(addr, _) = e
+                            && dst.width == 64
+                            && (self.fixed)(addr)
+                        {
+                            def = Some((dst.v, E::Mem(Box::new(e), dst.width)));
+                            // `m` unchanged: reading a load-time constant.
+                        } else {
+                            let here = match x {
+                                Operand::V(v) => spoff.get(*v as usize).copied().flatten(),
+                                Operand::C(_) => None,
+                            };
+                            let r = Reads {
+                                first: ii,
+                                stack: here
+                                    .map(|o| vec![(o, i64::from(dst.width / 8).max(1))])
+                                    .unwrap_or_default(),
+                                other: here.is_none(),
+                                call: false,
+                            };
+                            m = Some(Reads::merge(m.take(), &r));
+                            def = Some((dst.v, E::Mem(Box::new(e), dst.width)));
+                        }
                     }
                     SsaOp::Store {
                         addr: x,
@@ -850,6 +862,21 @@ impl<'a> Builder<'a> {
             }
         }
 
+        // Every return hands back a value the code never set (a tail call
+        // to a `void` callee, a clobbered register): the function returns
+        // nothing.
+        let all_undef = blocks.iter().any(|b| matches!(b.term, Term::Ret(Some(_))))
+            && blocks.iter().all(|b| match &b.term {
+                Term::Ret(Some(e)) => matches!(e, E::Undef(_)),
+                _ => true,
+            });
+        if all_undef {
+            for b in &mut blocks {
+                if let Term::Ret(Some(_)) = b.term {
+                    b.term = Term::Ret(None);
+                }
+            }
+        }
         let ret_width = blocks
             .iter()
             .filter_map(|b| match &b.term {

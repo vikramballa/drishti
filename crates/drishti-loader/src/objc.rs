@@ -315,6 +315,405 @@ impl<'a> Names<'a> {
     }
 }
 
+/// What a mangled Swift symbol is, read far enough to name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwiftSym {
+    /// Module, types and member: `["Foundation", "URLRequest", "httpMethod"]`.
+    pub path: Vec<String>,
+    /// `getter`, `setter`, `modify`, `init`, `deinit`, `metadata`,
+    /// `descriptor`, `witness`, or empty for a plain function / variable.
+    pub kind: &'static str,
+}
+
+impl SwiftSym {
+    /// `Foundation.URLRequest.httpMethod.setter`
+    pub fn dotted(&self) -> String {
+        let mut s = self.path.join(".");
+        if !self.kind.is_empty() {
+            s.push('.');
+            s.push_str(self.kind);
+        }
+        s
+    }
+}
+
+/// Standard-library type substitutions (`$sSS…` is `Swift.String`).
+fn swift_std(c: u8) -> Option<&'static str> {
+    Some(match c {
+        b'S' => "String",
+        b'i' => "Int",
+        b'u' => "UInt",
+        b'b' => "Bool",
+        b'd' => "Double",
+        b'f' => "Float",
+        b'a' => "Array",
+        b'D' => "Dictionary",
+        b'h' => "Set",
+        b'q' => "Optional",
+        b's' => "Substring",
+        b'J' => "Character",
+        b'p' => "UnsafeMutablePointer",
+        b'P' => "UnsafePointer",
+        b'v' => "UnsafeMutableRawPointer",
+        b'V' => "UnsafeRawPointer",
+        b'r' => "UnsafeBufferPointer",
+        b'R' => "UnsafeRawBufferPointer",
+        _ => return None,
+    })
+}
+
+/// Read a mangled Swift symbol (`$s…`, with or without the Mach-O `_`) into
+/// its module/type/member path and what kind of entity it is. Not a full
+/// demangler: it reads the nominal context and the member name, which is
+/// what a reader needs to recognise a call; `None` when even the first name
+/// cannot be read.
+pub fn swift_symbol(sym: &str) -> Option<SwiftSym> {
+    let s = sym.strip_prefix('_').unwrap_or(sym);
+    let s = s.strip_prefix("$s").or_else(|| s.strip_prefix("$S"))?;
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut path: Vec<String> = Vec::new();
+    // Context start: the Swift module (`s`), an Objective-C import (`So`),
+    // or a standard-library type (`SS`, `Si`, …).
+    if b.first() == Some(&b's') && b.get(1).is_some_and(u8::is_ascii_digit) {
+        path.push("Swift".into());
+        i = 1;
+    } else if s.starts_with("So") {
+        i = 2;
+    } else if b.first() == Some(&b'S')
+        && let Some(t) = b.get(1).copied().and_then(swift_std)
+    {
+        path.push(t.into());
+        i = 2;
+    }
+    while i < b.len() && path.len() < 8 {
+        if !b[i].is_ascii_digit() {
+            break;
+        }
+        let st = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        let n: usize = s[st..i].parse().ok()?;
+        // `0…`: an identifier built from word substitutions — stop here.
+        if n == 0 || i + n > b.len() {
+            break;
+        }
+        let first = path.is_empty();
+        path.push(s[i..i + n].to_string());
+        i += n;
+        // The first name is the module: the type follows directly.
+        if first && b.get(i).is_some_and(u8::is_ascii_digit) {
+            continue;
+        }
+        if i < b.len() && matches!(b[i], b'V' | b'C' | b'O' | b'P' | b'E') {
+            i += 1; // a nominal type; more names may follow
+        } else {
+            break; // the member name; its signature follows
+        }
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let t = s.trim_end_matches('Z'); // static members
+    let kind = if t.ends_with("Ma") {
+        "metadata"
+    } else if ["Mn", "MN", "Mf", "MD", "Mp", "Mm", "Tq"]
+        .iter()
+        .any(|x| t.ends_with(x))
+    {
+        "descriptor"
+    } else if ["Wp", "WP", "Mc", "Wl", "WL"]
+        .iter()
+        .any(|x| t.ends_with(x))
+    {
+        "witness"
+    } else if t.ends_with("vg") {
+        "getter"
+    } else if t.ends_with("vs") {
+        "setter"
+    } else if t.ends_with("vM") || t.ends_with("vr") {
+        "modify"
+    } else if t.ends_with("fC") || t.ends_with("fc") {
+        "init"
+    } else if t.ends_with("fD") || t.ends_with("fd") {
+        "deinit"
+    } else {
+        ""
+    };
+    Some(SwiftSym { path, kind })
+}
+
+/// One Objective-C method implemented in the image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Method {
+    /// `-[Greeter greetTimes:into:]`
+    pub name: String,
+    /// The runtime type encoding (`v32@0:8q16@24`), when readable.
+    pub types: Option<String>,
+}
+
+impl Method {
+    /// The selector (`greetTimes:into:`).
+    pub fn selector(&self) -> &str {
+        self.name
+            .split_once(' ')
+            .map_or("", |(_, s)| s.trim_end_matches(']'))
+    }
+}
+
+/// Most method implementations [`Names::methods`] collects (a bound on work
+/// and memory for hostile files; real apps have tens of thousands).
+const MAX_METHODS: usize = 1 << 20;
+/// Most entries read from one method list.
+const MAX_LIST: u32 = 1 << 16;
+
+impl Names<'_> {
+    /// Every Objective-C method implemented in this image, by the address of
+    /// its code: `0x100004a20 → "-[TGChatController sendMessage:]"`
+    /// (`+[…]` for class methods; categories as `-[Class(Category) sel]`).
+    /// Names survive stripping — they are runtime metadata, not symbols.
+    /// Read from `__objc_classlist` (classes and their metaclasses) and
+    /// `__objc_catlist`; both the pointer and the relative (12-byte) method
+    /// list encodings. Empty for non-Mach-O files.
+    pub fn methods(&self) -> std::collections::HashMap<u64, Method> {
+        let mut out = std::collections::HashMap::new();
+        if !matches!(self.img.format, Format::Macho | Format::MachoFat) {
+            return out;
+        }
+        let lists = |suffix: &str| -> Vec<(u64, u64)> {
+            self.img
+                .sections
+                .iter()
+                .filter(|s| s.name.rsplit(',').next() == Some(suffix))
+                .map(|s| (s.vaddr.0, s.vsize))
+                .collect()
+        };
+        for (start, size) in lists("__objc_classlist") {
+            for i in 0..(size / 8).min(MAX_METHODS as u64) {
+                let Some(Ptr::Rebase(cls)) = self.ptr(start + i * 8) else {
+                    continue;
+                };
+                let Some(name) = self.class_name_at(cls) else {
+                    continue;
+                };
+                if let Some(ml) = self.ro_methods(cls) {
+                    self.method_list(ml, '-', &name, &mut out);
+                }
+                // The metaclass (`isa`) holds the class methods.
+                if let Some(Ptr::Rebase(meta)) = self.ptr(cls)
+                    && let Some(ml) = self.ro_methods(meta)
+                {
+                    self.method_list(ml, '+', &name, &mut out);
+                }
+            }
+        }
+        for (start, size) in lists("__objc_catlist") {
+            for i in 0..(size / 8).min(MAX_METHODS as u64) {
+                let Some(Ptr::Rebase(cat)) = self.ptr(start + i * 8) else {
+                    continue;
+                };
+                let cat_name = match self.ptr(cat) {
+                    Some(Ptr::Rebase(n)) => self.cstr(n),
+                    _ => None,
+                };
+                let class = match self.ptr(cat + 8) {
+                    Some(Ptr::Rebase(c)) => self.class_name_at(c),
+                    Some(Ptr::Bind(n)) => Some(clean_class(&n)),
+                    None => None,
+                };
+                let Some(class) = class else { continue };
+                let label = match cat_name {
+                    Some(c) => format!("{class}({c})"),
+                    None => class,
+                };
+                for (off, kind) in [(0x10, '-'), (0x18, '+')] {
+                    if let Some(Ptr::Rebase(ml)) = self.ptr(cat + off) {
+                        self.method_list(ml, kind, &label, &mut out);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The base method list of a class object (`class_ro_t.baseMethods`).
+    fn ro_methods(&self, cls: u64) -> Option<u64> {
+        let Ptr::Rebase(data) = self.ptr(cls.checked_add(0x20)?)? else {
+            return None;
+        };
+        match self.ptr((data & !7).checked_add(0x20)?)? {
+            Ptr::Rebase(ml) => Some(ml),
+            Ptr::Bind(_) => None,
+        }
+    }
+
+    fn method_list(
+        &self,
+        ml: u64,
+        kind: char,
+        class: &str,
+        out: &mut std::collections::HashMap<u64, Method>,
+    ) {
+        let (Some(flags), Some(count)) =
+            (self.u32(ml), ml.checked_add(4).and_then(|a| self.u32(a)))
+        else {
+            return;
+        };
+        let relative = flags & 0x8000_0000 != 0;
+        let entsize = u64::from(flags & 0xfffc);
+        let min = if relative { 12 } else { 24 };
+        if entsize < min {
+            return;
+        }
+        for i in 0..u64::from(count.min(MAX_LIST)) {
+            if out.len() >= MAX_METHODS {
+                return;
+            }
+            let Some(e) = ml.checked_add(8 + i * entsize) else {
+                return;
+            };
+            let (sel, types, imp) = if relative {
+                // { int32 name (→ selref), int32 types, int32 imp }, each
+                // relative to its own field.
+                let rel = |field: u64| -> Option<u64> {
+                    let d = self.u32(field)? as i32;
+                    field.checked_add_signed(i64::from(d))
+                };
+                let Some(selref) = rel(e) else { continue };
+                let sel = match self.ptr(selref) {
+                    Some(Ptr::Rebase(s)) => self.cstr(s),
+                    // Uniqued selectors (shared cache): the name itself.
+                    _ => self.cstr(selref),
+                };
+                let types = e.checked_add(4).and_then(rel).and_then(|t| self.cstr(t));
+                (sel, types, e.checked_add(8).and_then(rel))
+            } else {
+                let sel = match self.ptr(e) {
+                    Some(Ptr::Rebase(s)) => self.cstr(s),
+                    _ => None,
+                };
+                let types = match e.checked_add(8).and_then(|a| self.ptr(a)) {
+                    Some(Ptr::Rebase(t)) => self.cstr(t),
+                    _ => None,
+                };
+                let imp = match e.checked_add(16).and_then(|a| self.ptr(a)) {
+                    Some(Ptr::Rebase(a)) => Some(a),
+                    _ => None,
+                };
+                (sel, types, imp)
+            };
+            if let (Some(sel), Some(imp)) = (sel, imp)
+                && imp != 0
+            {
+                out.entry(imp & !1).or_insert_with(|| Method {
+                    name: format!("{kind}[{class} {sel}]"),
+                    types,
+                });
+            }
+        }
+    }
+}
+
+/// Most pointer slots [`Names::fixup_slots`] collects (bounds work on
+/// hostile files; Telegram has ~1.5 M).
+const MAX_FIXUPS: usize = 1 << 23;
+
+impl Names<'_> {
+    /// Every pointer slot the loader would fix up, by virtual address, sorted:
+    /// the walk of each page's `LC_DYLD_CHAINED_FIXUPS` chain, or the bind
+    /// slots of an older `LC_DYLD_INFO` file plus the import pointer slots.
+    /// On disk a chained slot holds an *encoded* rebase or bind, not the
+    /// address; an emulator must read it through [`Names::ptr`].
+    pub fn fixup_slots(&self) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec::new();
+        if self.chained.is_some() {
+            walk_chains(self.img, &mut out);
+        }
+        out.extend(self.binds.keys().copied());
+        out.extend(self.img.import_slots.keys().copied());
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// Walk every chain of `dyld_chained_starts_in_image` into `out` (VAs).
+fn walk_chains(img: &Image, out: &mut Vec<u64>) -> Option<()> {
+    let b = img.bytes();
+    let magic = u32_at(b, 0)?;
+    let hdr = match magic {
+        0xfeed_facf => 32,
+        _ => return None, // chained fixups on 64-bit images only
+    };
+    let ncmds = u32_at(b, 16)?;
+    let mut o = hdr;
+    let mut data = None;
+    for _ in 0..ncmds.min(4096) {
+        let cmd = u32_at(b, o)?;
+        let size = u32_at(b, o + 4)? as usize;
+        if size < 8 {
+            return None;
+        }
+        if cmd == LC_DYLD_CHAINED_FIXUPS {
+            data = Some(u32_at(b, o + 8)? as usize);
+            break;
+        }
+        o = o.checked_add(size)?;
+    }
+    let data = data?;
+    let starts = data.checked_add(u32_at(b, data + 4)? as usize)?;
+    let segs = u32_at(b, starts)?;
+    for i in 0..segs.min(64) as usize {
+        let so = u32_at(b, starts + 4 + i * 4)? as usize;
+        if so == 0 {
+            continue;
+        }
+        let seg = starts.checked_add(so)?;
+        // dyld_chained_starts_in_segment: size u32, page_size u16,
+        // pointer_format u16, segment_offset u64, max_valid_pointer u32,
+        // page_count u16, page_start[page_count] u16.
+        let page_size = u64::from(u16_at(b, seg + 4)?);
+        let format = u16_at(b, seg + 6)?;
+        let seg_off = u64_at(b, seg + 8)?;
+        let pages = u16_at(b, seg + 20)?;
+        // Stride of `next` and its bits (ARM64E formats: 8 bytes, 11 bits;
+        // the 64-bit formats: 4 bytes, 12 bits).
+        let (stride, next_mask) = match format {
+            1 | 9 | 12 => (8u64, 0x7ffu64),
+            2 | 6 => (4, 0xfff),
+            _ => continue,
+        };
+        for p in 0..u64::from(pages) {
+            let ps = u16_at(b, seg + 22 + (p as usize) * 2)?;
+            if ps == 0xffff || ps & 0x8000 != 0 {
+                continue; // no fixups on this page (or a 32-bit multi-start)
+            }
+            let mut va = img
+                .image_base
+                .checked_add(seg_off)?
+                .checked_add(p * page_size)?
+                .checked_add(u64::from(ps))?;
+            for _ in 0..(page_size / 4 + 1) {
+                if out.len() >= MAX_FIXUPS {
+                    return Some(());
+                }
+                let Some(off) = img.va_to_offset(va).and_then(|x| usize::try_from(x).ok()) else {
+                    break;
+                };
+                let Some(v) = u64_at(b, off) else { break };
+                out.push(va);
+                let next = (v >> 51) & next_mask;
+                if next == 0 {
+                    break;
+                }
+                va = va.checked_add(next * stride)?;
+            }
+        }
+    }
+    Some(())
+}
+
 /// `_OBJC_CLASS_$_NSDate` → `NSDate`.
 fn clean_class(raw: &str) -> String {
     let n = raw
@@ -534,6 +933,38 @@ mod tests {
         assert_eq!(swift_class_name("NSObject"), "NSObject");
         assert_eq!(swift_class_name("_TtC3Foo"), "Foo");
         assert_eq!(clean_class("_OBJC_CLASS_$_NSDate"), "NSDate");
+    }
+
+    #[test]
+    fn swift_symbols_read_as_paths() {
+        let d = |s: &str| swift_symbol(s).map(|x| x.dotted());
+        assert_eq!(
+            d("_$s10Foundation10URLRequestV10httpMethodSSSgvs").as_deref(),
+            Some("Foundation.URLRequest.httpMethod.setter")
+        );
+        assert_eq!(
+            d("_$s10Foundation11JSONDecoderCACycfc").as_deref(),
+            Some("Foundation.JSONDecoder.init")
+        );
+        assert_eq!(
+            d("_$s10Foundation10URLRequestVMa").as_deref(),
+            Some("Foundation.URLRequest.metadata")
+        );
+        assert_eq!(
+            d("_$s10Foundation12CharacterSetV11whitespacesACvgZ").as_deref(),
+            Some("Foundation.CharacterSet.whitespaces.getter")
+        );
+        assert_eq!(
+            d("_$s10Foundation10URLRequestV8setValue_18forHTTPHeaderFieldySSSg_SStF").as_deref(),
+            Some("Foundation.URLRequest.setValue")
+        );
+        assert_eq!(d("$sSS5countSivg").as_deref(), Some("String.count.getter"));
+        assert_eq!(
+            d("$ss27_allocateUninitializedArrayySayxG_BptBwlF").as_deref(),
+            Some("Swift._allocateUninitializedArray")
+        );
+        assert_eq!(d("_objc_msgSend"), None);
+        assert_eq!(d("_$s"), None);
     }
 
     #[test]

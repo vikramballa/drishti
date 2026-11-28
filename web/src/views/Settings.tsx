@@ -216,6 +216,12 @@ function ToolsSettings() {
         <p class="small">{t.data.sandbox
           ? <>Each tool runs in a <b>macOS sandbox</b>: no internet, and it can only write to its own folder. Tools only read the file; Drishti never runs it.</>
           : <>No sandbox is available on this system, so tools are disabled for safety.</>}</p>
+        {t.data.backend?.backend === 'docker' && (
+          <p class="small">
+            Ghidra and angr run in <b>locked-down containers</b> (started with <span class="mono">--tools docker</span>): no network, read-only system, no privileges.{' '}
+            {(t.data.backend.images ?? []).map((i) => <span class={`chip${i.id ? '' : ' warn-t'}`} title={i.id ? `image ${i.id}` : 'not built: run make docker-worker'}>{i.image}{i.id ? ' ✓' : ' missing'}</span>)}
+          </p>
+        )}
         <p class="small muted">Install missing tools with the command shown (copy it, then paste it into Terminal). Everything is free and open source.</p>
       </section>
       {kinds.map(([k, label]) => (

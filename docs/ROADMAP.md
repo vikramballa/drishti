@@ -1,6 +1,6 @@
 # Roadmap — next big steps
 
-Updated 2026-11-24. Status of finished work: [PROGRESS.md](PROGRESS.md). Design choices: [DECISIONS.md](DECISIONS.md).
+Updated 2026-11-28. Status of finished work: [PROGRESS.md](PROGRESS.md). Design choices: [DECISIONS.md](DECISIONS.md).
 Phase numbers refer to `PROJECT_SPEC.md` §10.
 
 The order is deliberate. The machine is a 16 GB Apple Silicon Mac where Docker isn't running. That makes an in-process Rust decompiler the highest-value next feature. Docker-based engines come after it, and AI only becomes useful once there is decompiled code to reason about.
@@ -20,14 +20,14 @@ Phase 5 (own IR / lifter / dataflow) is **done**; Phase 6 (own decompiler) is **
 - [x] B6 type recovery v1 + signature DB with full prototypes (`drishti-decompile/src/types.rs`, `drishti-analysis/src/sigdb.rs`) — **done 2026-11-23**.
 - [x] B7 `drishti-decompile`: region structuring (post-dominators + Cifuentes follow + goto fallback) → C AST → printer with `line_map`; **348/348 corpus functions, 76/76 at -O0** — **done 2026-11-23** (DECISIONS #103–110).
 - [x] B7b switch recovery (jump tables → `switch`, source case values, bounds check → `default`) and structuring v2 with SAILR-style de-optimisations: corpus gotos **51 → 0**, Telegram **224,099 → 165,753** — **done 2026-11-24** (DECISIONS #111–117).
-- [ ] Bulk speed on Chromium-scale code (Electron Framework ~6 ms/function: callee-signature recursion in `AbiCtx`; Telegram 0.19 ms).
+- [x] Bulk speed on Chromium-scale code — **done 2026-11-28**: Electron 0.7 ms/function (was ~6 ms), bulk peak 965 → 339 MB (DECISIONS #125–126).
 - [x] Core as an engine in the Compare view (Drishti pane, always available) and the Code view, server `decompile?engine=core`, MCP `decompile` — **done 2026-11-24** (DECISIONS #118).
-- [ ] B8 ObjC/Swift readability (`objc_msgSend` selectors, class names, Swift demangling).
-- [ ] B9 a dedicated Decompiler tab: line ↔ disassembly ↔ CFG sync, IR toggle (the Code view's "Decompiled by Drishti" pane already maps a clicked line to its instruction via `line_map`).
+- [x] B8 ObjC/Swift readability — **done 2026-11-28** (DECISIONS #121–122): `[recv sel:arg]`, `-[Class sel]` names + types from the metadata, `@selector`/`@"…"`, Swift names.
+- [x] B9 a dedicated Decompiler tab — **done 2026-11-28** (DECISIONS #127): C ↔ instructions/IR ↔ CFG map, linked both ways.
 - [x] B10 recompilation + behaviour benchmark vs Ghidra/angr → `bench/report.md` (`bench/decompilers.py`) — **done 2026-11-24** (DECISIONS #119).
 
 **Phase 7+ and beyond** (spec §10)
-- [ ] C2 server dispatch **through** the Docker workers (images + no-network test exist; the server still uses host `sandbox-exec`).
+- [x] C2 server dispatch through the Docker workers — **done 2026-11-28** (`drishti serve --tools docker`, DECISIONS #128).
 - [ ] D3 emulation verifier (`drishti-emu`, Unicorn) for `returns_constant`; D4 AI accept/reject panel + cost tracking; D5 MCP `compare_engines` / `emulate` / `verify_claim` + HTTP/SSE transport.
 - [ ] E1 Tauri 2 `.dmg` (notarised); E2 Homebrew tap; E3 Android lite; E4 `.drishti` project export/import; E5 OIDC multi-user server; E6 ARM32/Thumb, RISC-V64, MIPS analysis (display-only today).
 - [ ] F deobfuscation (control-flow flattening, opaque predicates via SMT); type recovery v2 (Retypd/BinSub); FLIRT-like signatures.
@@ -61,8 +61,8 @@ This is the portfolio centrepiece: C-like pseudocode inside Drishti, with no Jav
 | B5 ✅ | Stack frames + calling conventions (AAPCS64, SysV AMD64, Win x64); argument/return recovery | **First slice done 2026-11-23** (`drishti-analysis/src/abi.rs`, CLI `drishti frames FILE`): frame size, callee-saved spills and the frame-pointer / link-register saves are recovered for AArch64 and x86-64 (AAPCS64 / System V / Win64 chosen from arch + format), plus the integer signature (leading argument registers read before they are written, with the `xor r,r` zeroing idiom excluded). 7 of the 9 `netclient.c` functions match their source signature on both arches; the two misses are arguments passed straight through to a call without ever being read, which need B6's signature database. Still open: exception/unwind frame recovery, and the “match DWARF ≥ 80%” measurement itself. |
 | B6 ✅ | Type recovery v1 + libc / Foundation / Win32 signature database | **done 2026-11-23**: prototypes in `sigdb.rs`, constraint propagation in `drishti-decompile/src/types.rs`; `strlen(char *)` etc. typed at call sites |
 | B7 ✅ | `drishti-decompile`: Phoenix-style structuring → C AST → printer with `line_map` | **done 2026-11-23**: 76/76 corpus functions at -O0, 348/348 at all levels, Telegram 250,076/250,081, 0 panics |
-| B8 | ObjC/Swift readability: resolve `objc_msgSend` selectors (`__objc_selrefs`), class names, Swift demangling | Telegram pseudocode shows `[NSString stringWithFormat:]`-style calls |
-| B9 | UI: **Decompiler tab**, with a line ↔ disassembly ↔ CFG sync and an IR toggle | Clicking a C line highlights its instructions |
+| B8 ✅ | ObjC/Swift readability: resolve `objc_msgSend` selectors (`__objc_selrefs`), class names, Swift demangling | Telegram pseudocode shows `[NSString stringWithFormat:]`-style calls |
+| B9 ✅ | UI: **Decompiler tab**, with a line ↔ disassembly ↔ CFG sync and an IR toggle | Clicking a C line highlights its instructions |
 | B10 | Benchmark: recompilability + behaviour harness vs Ghidra/angr (when available) | `bench/report.md` is published |
 
 Memory note: lift and decompile per function, on demand, and cache them in an LRU. Never decompile the whole binary up front.
@@ -74,7 +74,7 @@ Partly done 2026-11-12 as **local sandboxed tools** instead of Docker workers (D
 | # | Task | Done when |
 |---|---|---|
 | C1 | Adapter base (`python/drishti_adapters`, `uv`) + the worker contract + schema validation | `python -m drishti_adapters.<engine>` writes valid normalized.json |
-| C2 ◐ | Docker images with the §8 sandbox (no network, read-only filesystem, seccomp, limits); the scheduler gets per-engine concurrency and timeouts. Docker starts only when an external engine is requested | An integration test confirms there is no network inside workers — **images + no-network test done** (`docker/`, `make docker-test`); server-side Docker dispatch still open |
+| C2 ✅ | Docker images with the §8 sandbox (no network, read-only filesystem, seccomp, limits); the scheduler gets per-engine concurrency and timeouts. Docker starts only when an external engine is requested | An integration test confirms there is no network inside workers — **images + no-network test done** (`docker/`, `make docker-test`); server-side Docker dispatch still open |
 | C3 ✅ | Ghidra (PyGhidra headless) and angr adapters, decompiling on demand per function | **done 2026-11-23** (#87–91): angr `--list` + on-demand decompilation; three-engine comparison |
 | C4 ✅ | Comparison engine (§7.8): boundary agreement, call-set Jaccard, disagreement score; **Compare tab** with synced scrolling | **done 2026-11-23** (#87–91): sortable list + synced pseudocode panes |
 | C5 ✅ | JADX (APK/DEX/JAR), ILSpy (.NET), wabt (WASM), binwalk (firmware), oletools (Office), YARA | **done 2026-11-23** (#93–95): sample APK browsable as Java; .NET DLL shown as C# |

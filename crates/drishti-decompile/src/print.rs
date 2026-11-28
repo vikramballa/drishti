@@ -4,6 +4,7 @@
 use crate::ast::Stmt;
 use crate::build::{Body, NO_VAR, VarKind};
 use crate::expr::E;
+use crate::objc::{Objc, Send};
 use crate::prep::{CallInfo, clean_name};
 use crate::types::{Types, int_ty};
 use drishti_analysis::ssa::ExtOp;
@@ -37,7 +38,31 @@ pub struct Printer<'a> {
     /// Globals the code reads or writes, for `extern` declarations at the top
     /// of the body (so the output compiles on its own).
     globals: std::cell::RefCell<std::collections::BTreeMap<String, Global>>,
+    /// Objective-C names (B8) and the readable name for the header comment.
+    objc: Option<&'a Objc<'a>>,
+    display: Option<String>,
+    data_syms: Option<&'a std::collections::HashMap<u64, u32>>,
+    /// Printing a statement's top-level call: an identity runtime call
+    /// (`objc_retain(x);`) must stay visible there.
+    stmt_call: std::cell::Cell<bool>,
 }
+
+/// Runtime calls that return their argument (ownership bookkeeping): inside
+/// an expression they print as the argument itself.
+const IDENTITY: &[&str] = &[
+    "objc_retain",
+    "objc_retainAutoreleasedReturnValue",
+    "objc_claimAutoreleasedReturnValue",
+    "objc_unsafeClaimAutoreleasedReturnValue",
+    "objc_retainAutorelease",
+    "objc_retainAutoreleaseReturnValue",
+    "objc_autoreleaseReturnValue",
+    "objc_autorelease",
+    "objc_retainBlock",
+    "swift_retain",
+    "swift_bridgeObjectRetain",
+    "swift_unknownObjectRetain",
+];
 
 /// How a global is used: as an array of `w`-bit elements, a `w`-bit
 /// scalar, or only by address. Conflicting uses get no declaration.
@@ -81,6 +106,17 @@ fn bin_prec(op: BinOp, w: Width) -> (u8, &'static str) {
     }
 }
 
+/// Address → index of the first named symbol at that address.
+pub fn symbol_index(img: &Image) -> std::collections::HashMap<u64, u32> {
+    let mut m = std::collections::HashMap::new();
+    for (i, s) in img.symbols.iter().enumerate() {
+        if !s.name.is_empty() {
+            m.entry(s.addr.0).or_insert(i as u32);
+        }
+    }
+    m
+}
+
 /// A C string literal stored at `va` (escaped, quoted), if one is there.
 pub fn c_string(img: &Image, va: u64) -> Option<String> {
     if va < 0x1000 || img.is_code(va) || img.perms(va) == 0 {
@@ -108,7 +144,8 @@ pub fn c_string(img: &Image, va: u64) -> Option<String> {
 fn ty_width(t: &str) -> Option<Width> {
     Some(match t {
         "bool" => 1,
-        "char" | "uchar" => 8,
+        "char" | "uchar" | "BOOL" => 8,
+        "id" | "SEL" | "Class" => 64,
         "short" | "ushort" => 16,
         "int" | "uint" => 32,
         "long" | "ulong" => 64,
@@ -192,7 +229,107 @@ impl<'a> Printer<'a> {
             casts: std::cell::Cell::new(0),
             gotos: 0,
             globals: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            objc: None,
+            display: None,
+            data_syms: None,
+            stmt_call: std::cell::Cell::new(false),
         }
+    }
+
+    /// Objective-C names for selectors, classes and literals, and the
+    /// readable function name (`-[Greeter shout]`) for the header comment.
+    pub fn with_objc(mut self, objc: Option<&'a Objc<'a>>, display: Option<String>) -> Self {
+        self.objc = objc;
+        self.display = display;
+        self
+    }
+
+    /// A selector the expression names: a load from a `__objc_selrefs` slot
+    /// (or the selector string's address).
+    fn selector_of(&self, e: &E) -> Option<String> {
+        let o = self.objc?;
+        match e {
+            E::Mem(inner, 64) => match **inner {
+                E::C(a, _) => o.selector_at(a),
+                _ => None,
+            },
+            E::C(a, _) => o.selector_at(*a),
+            _ => None,
+        }
+    }
+
+    /// `[recv sel:…]` for a message send, or a runtime helper written the
+    /// way the source wrote it (`objc_alloc_init(cls)` → `[[cls alloc] init]`).
+    fn objc_call(&self, c: &CallInfo, args: &[E]) -> Option<String> {
+        self.objc_send(c.send.as_ref(), &c.name, args)
+    }
+
+    fn objc_send(&self, send: Option<&Send>, name: &str, args: &[E]) -> Option<String> {
+        self.objc?;
+        let arg = |i: usize| args.get(i).map(|a| self.expr(a).0);
+        // A call through an import slot (x86-64 `call [objc_msgSend@GOT]`).
+        let by_name = match name {
+            "objc_msgSend" | "objc_msgSend_stret" | "objc_msgSend_fpret" => Some(Send::Plain),
+            "objc_msgSendSuper2" | "objc_msgSendSuper" => Some(Send::Super),
+            _ => None,
+        };
+        if let Some(send) = send.or(by_name.as_ref()) {
+            let (recv, sel, rest) = match send {
+                Send::Stub(sel) => (arg(0)?, sel.clone(), args.get(1..).unwrap_or(&[])),
+                Send::Plain => (
+                    arg(0)?,
+                    self.selector_of(args.get(1)?)?,
+                    args.get(2..).unwrap_or(&[]),
+                ),
+                Send::Super => (
+                    "super".to_string(),
+                    self.selector_of(args.get(1)?)?,
+                    args.get(2..).unwrap_or(&[]),
+                ),
+            };
+            let n = if Objc::variadic_selector(&sel) {
+                usize::MAX
+            } else {
+                crate::objc::selector_arity(&sel)
+            };
+            // An argument register the caller never set: the argument travels
+            // in a floating-point register (or as a by-value struct), which
+            // the integer IR does not model.
+            let mut margs: Vec<String> = rest
+                .iter()
+                .take(n)
+                .map(|a| match a {
+                    E::Undef(_) => "__float_arg()".to_string(),
+                    _ => self.expr(a).0,
+                })
+                .collect();
+            // `stringWithFormat:fmt, a, b`: the variadic tail after the last
+            // argument, comma-separated as in the source.
+            let k = crate::objc::selector_arity(&sel);
+            if margs.len() > k && k > 0 {
+                let tail = margs.split_off(k);
+                if let Some(last) = margs.last_mut() {
+                    for t in tail {
+                        last.push_str(", ");
+                        last.push_str(&t);
+                    }
+                }
+            }
+            return crate::objc::message(&recv, &sel, &margs);
+        }
+        Some(match name {
+            "objc_alloc" => format!("[{} alloc]", arg(0)?),
+            "objc_allocWithZone" => format!("[{} allocWithZone:nil]", arg(0)?),
+            "objc_alloc_init" => format!("[[{} alloc] init]", arg(0)?),
+            "objc_opt_new" => format!("[{} new]", arg(0)?),
+            "objc_opt_class" => format!("[{} class]", arg(0)?),
+            "objc_opt_self" => format!("[{} self]", arg(0)?),
+            "objc_opt_isKindOfClass" => format!("[{} isKindOfClass:{}]", arg(0)?, arg(1)?),
+            "objc_opt_respondsToSelector" => {
+                format!("[{} respondsToSelector:{}]", arg(0)?, arg(1)?)
+            }
+            _ => return None,
+        })
     }
 
     fn emit(&mut self, depth: usize, text: &str, at: &[u64]) {
@@ -259,6 +396,14 @@ impl<'a> Printer<'a> {
     }
 
     fn data_symbol(&self, va: u64) -> Option<String> {
+        if let Some(ix) = self.data_syms {
+            let i = *ix.get(&va)? as usize;
+            return self
+                .img
+                .symbols
+                .get(i)
+                .map(|s| clean_name(s.display_name()));
+        }
         self.img
             .symbols
             .iter()
@@ -266,11 +411,29 @@ impl<'a> Printer<'a> {
             .map(|s| clean_name(s.display_name()))
     }
 
+    /// Address → first named symbol there (see [`symbol_index`]), shared by
+    /// every function of one image instead of a scan per constant.
+    pub fn with_symbols(mut self, ix: &'a std::collections::HashMap<u64, u32>) -> Self {
+        self.data_syms = Some(ix);
+        self
+    }
+
     /// A 64-bit constant that is an address: a string, a function, a symbol.
     fn const_addr(&self, v: u64) -> Option<(String, u8)> {
         // Mapped and backed by something readable (not `__PAGEZERO`).
         if v < 0x1000 || !self.img.is_mapped(v) || self.img.perms(v) == 0 {
             return None;
+        }
+        if let Some(o) = self.objc {
+            if let Some(t) = o.cfstring_at(v) {
+                return Some((format!("@{}", escape(t.as_bytes())), PRIMARY));
+            }
+            if let Some(sel) = o.selector_at(v) {
+                return Some((format!("@selector({sel})"), PRIMARY));
+            }
+            if let Some(c) = o.class_object(v) {
+                return Some((c.replace('.', "_"), PRIMARY));
+            }
         }
         if let Some(s) = self.string_at(v) {
             return Some((s, PRIMARY));
@@ -392,6 +555,22 @@ impl<'a> Printer<'a> {
                 (Self::slot_name(*o), PRIMARY)
             }
             E::C(a, _) => {
+                if let Some(o) = self.objc
+                    && w == 64
+                {
+                    if let Some(sel) = o.selector_at(*a) {
+                        return (format!("@selector({sel})"), PRIMARY);
+                    }
+                    if let Some(c) = o.class_at(*a) {
+                        return (c.replace('.', "_"), PRIMARY);
+                    }
+                }
+                // The value of an import's pointer slot: the import itself.
+                if w == 64
+                    && let Some(s) = self.img.import_at(*a)
+                {
+                    return (clean_name(s.display_name()), PRIMARY);
+                }
                 let n = self.data_symbol(*a).unwrap_or_else(|| format!("g_{a:x}"));
                 self.note_global(&n, |g| g.scalar = Some(g.scalar.map_or(w, |x| x.max(w))));
                 (n, PRIMARY)
@@ -792,10 +971,26 @@ impl<'a> Printer<'a> {
                     COND,
                 )
             }
-            E::Call(k, args, _) => (
-                format!("{}({})", self.call_name(*k), self.args(args)),
-                PRIMARY,
-            ),
+            E::Call(k, args, _) => {
+                let top = self.stmt_call.replace(false);
+                if let Some(c) = self.calls.get(*k as usize) {
+                    if let Some(m) = self.objc_call(c, args) {
+                        return (m, PRIMARY);
+                    }
+                    // `objc_retain(x)` used as a value is just `x`.
+                    if !top
+                        && self.objc.is_some()
+                        && args.len() == 1
+                        && IDENTITY.contains(&c.name.as_str())
+                    {
+                        return self.expr(&args[0]);
+                    }
+                }
+                (
+                    format!("{}({})", self.call_name(*k), self.args(args)),
+                    PRIMARY,
+                )
+            }
             E::CallPtr(t, args, _) => {
                 let name = match &**t {
                     E::Mem(inner, 64) => match **inner {
@@ -805,6 +1000,11 @@ impl<'a> Printer<'a> {
                     E::C(a, _) => self.func_name(*a),
                     _ => None,
                 };
+                if let Some(n) = &name
+                    && let Some(m) = self.objc_send(None, n, args)
+                {
+                    return (m, PRIMARY);
+                }
                 match name {
                     Some(n) => (format!("{n}({})", self.args(args)), PRIMARY),
                     None => {
@@ -966,7 +1166,9 @@ impl<'a> Printer<'a> {
                 self.emit(d, &text, at);
             }
             Stmt::Expr { e, at } => {
+                self.stmt_call.set(true);
                 let t = format!("{};", self.expr(e).0);
+                self.stmt_call.set(false);
                 self.emit(d, &t, at);
             }
             Stmt::If {
@@ -1122,7 +1324,8 @@ impl<'a> Printer<'a> {
         );
         let head = format!(
             "// {} @ {:#x} — Drishti core decompiler",
-            self.name, self.entry
+            self.display.as_deref().unwrap_or(&self.name),
+            self.entry
         );
         self.emit(0, &head, &[]);
         let entry = self.entry;
