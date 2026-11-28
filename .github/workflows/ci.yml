@@ -19,6 +19,10 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - run: make web
+      # macOS builds the corpus first so the corpus tests (decompiler,
+      # emulator, verifier, SSA) run; Linux skips them (no -arch toolchain).
+      - if: matrix.os == 'macos-latest'
+        run: make corpus
       - run: make check
         env:
           # PE samples are cross-built with clang + rust-lld; fail instead of skipping.
