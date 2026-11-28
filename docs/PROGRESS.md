@@ -1,6 +1,6 @@
 # Progress
 
-Updated 2026-11-28 (Phases 3–6 leftovers closed: B8, bulk speed, B9, C2).
+Updated 2026-11-28 (Phases 3–6 leftovers closed: B8, bulk speed, B9, C2; Phase 7 complete: emulation, verifier, AI tasks, AI panel, MCP v1 + HTTP).
 
 ## Phase 0 — Foundations ✅ (adapted)
 - [x] Rust workspace (`crates/*`), web app, `Makefile` (instead of `justfile`)
@@ -376,3 +376,14 @@ Requested features (6) analysed; built the three that reuse existing infra end-t
 - **B9 Decompiler tab** (Expert → Investigate → Decompiler): C | instructions-or-IR | CFG map, all linked both ways; engine picker (Drishti/Ghidra/angr/radare2). E2E `desktop: decompiler tab` passes.
 - **C2** `drishti serve --tools docker`: Ghidra/angr run in the hardened worker images with every §8.2 flag; Settings → Tools shows the backend and built images. Verified with Docker: angr decompile through the container, and the opt-in dispatch test (`DRISHTI_DOCKER_TEST=1 … dispatched_worker_has_no_network`) proves no network, writable work dir, read-only image. Not verified here: the Ghidra image (not rebuilt this session).
 - **Still open:** x86-64 sends whose `objc_msgSend`/selector sits in a stack slot stay C calls; floating-point message arguments show as `__float_arg()` (the IR is integer-only); globals' data are declared, not emitted.
+
+### 2026-11-28 — Phase 7 complete: emulation, claim verifier, AI tasks, AI panel, MCP v1 (DECISIONS #129–134)
+- **P7.1 `drishti-emu`** — bounded emulation of one function on Drishti's own IR interpreter (the Unicorn-difftested oracle; no Unicorn in the binary): paged image memory with chained-fixup pointers, stack/heap, ~50 modelled libc functions, unknown imports stop with `unknown_import`; 10 M instructions / 256 MB / 30 s. `parse_port("443")`, `mix`, `dense`, `sparse`, `state_machine("GET")`, recursive `fib` return the source's values on arm64 + x86-64 at -O0 and -O2. `drishti emulate`, `POST …/emulate`, MCP `emulate`. Open: ELF `R_*_RELATIVE` data pointers not applied.
+- **P7.2 claim verifier** (`drishti-server/src/verify.rs`, `POST …/verify`): `calls_import`, `calls_function`, `references_string`, `returns_constant` (12 argument states — random states alone "verified" a false `parse_port returns 443`), `field_offset` (accesses through a zeroed argument buffer), free text → VERIFIED / REFUTED / UNVERIFIED. Each type verified and refuted in tests.
+- **P7.3 providers** (`llm.rs`): one JSON completion over local Ollama / OpenAI-compatible / Anthropic / the clouds; Null = AI off (tasks answer 503, everything else unchanged). Token usage per run in `ai_usage` (migration `0002_ai.sql`), cost from a price table, totals in Settings.
+- **P7.4 tasks** (`tasks.rs`, `crates/drishti-server/prompts/*.md`): `name_function`, `name_variables`, `summarize_function`, `explain_selection`, `suggest_types`, `triage_report`; prompt hash in the cache key, cache hit costs 0 tokens, malformed JSON gets one retry then fails with the reason; claims verified before the answer is returned.
+- **P7.5 AI panel** in the Code and Decompiler views: suggestions as `author = 'ai'` annotations with verdict badges and evidence, Accept / Reject, opt-in auto-accept of verified names (a refuted one never is).
+- **P7.6 MCP v1**: `file_info`, `xrefs_from`, `compare_engines`, `verify_claim`, `emulate`, `ai_task` (plus existing `rename`/`comment`/`decompile`); `drishti mcp --http PORT` on loopback with an Origin guard and optional `DRISHTI_TOKEN`.
+- **P7.7 acceptance** (`bench/ai_report.md`, `python3 -I bench/ai_eval.py`): 50 stripped corpus function instances named by qwen3:4b-instruct (local, $0, 10.7 min): **18/50 names acceptable** (conservative automatic judge); **279 claims: 168 verified, 67 refuted, 44 unverified**. Most refutations are `returns_constant` (35) — the small model guesses return values that emulation disproves, which is the verifier doing its job.
+- **Gate:** `make check` green.
+- **Next:** Day 15 public release (README install steps, screenshots, macOS arm64 tarball) or Phase 8 (Tauri, Android lite, `.drishti` export, server hardening).

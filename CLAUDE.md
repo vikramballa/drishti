@@ -4,7 +4,7 @@ Full spec: PROJECT_SPEC.md (read the relevant section before each task).
 Progress: docs/PROGRESS.md · Daily checklist: docs/DAILY_PLAN.md · Next steps: docs/ROADMAP.md · Decisions: docs/DECISIONS.md · Architecture: docs/ARCHITECTURE.md
 
 ## Current state (2026-11-28)
-Spec phases 0–6 done, and their leftovers closed 2026-11-28 (DECISIONS #121–128): B8 Obj-C/Swift readability (`[recv sel:arg]`, `-[Class sel]` names + types from runtime metadata, in decompiler and analysis), bulk speed/memory on Chromium-scale code (Electron 0.7 ms/function, bulk peak 339 MB), B9 Decompiler tab (C ↔ instructions/IR ↔ CFG), C2 `drishti serve --tools docker`. Phase 6: own C decompiler `drishti-decompile` (DECISIONS #103–120). Phase 7 in progress (see docs/ROADMAP.md D1–D5); Phase 8 not started. Daily plan: Day 15 (public release) open.
+Spec phases 0–6 done, and their leftovers closed 2026-11-28 (DECISIONS #121–128): B8 Obj-C/Swift readability (`[recv sel:arg]`, `-[Class sel]` names + types from runtime metadata, in decompiler and analysis), bulk speed/memory on Chromium-scale code (Electron 0.7 ms/function, bulk peak 339 MB), B9 Decompiler tab (C ↔ instructions/IR ↔ CFG), C2 `drishti serve --tools docker`. Phase 6: own C decompiler `drishti-decompile` (DECISIONS #103–120). Phase 7 done 2026-11-28 (DECISIONS #129–134): `drishti-emu` emulation, claim verifier (VERIFIED/REFUTED/UNVERIFIED), provider layer + six AI tasks with versioned prompts (`crates/drishti-server/prompts/`), AI panel, MCP v1 tools + `drishti mcp --http`; acceptance in bench/ai_report.md. Phase 8 not started. Daily plan: Day 15 (public release) open.
 
 ## Commands
 - `make check`   fmt + clippy (-D warnings) + web typecheck + all tests + schema freshness
